@@ -621,6 +621,109 @@ def _extract_shell_c_script(argv: list[str]) -> str | None:
     return None
 
 
+def _check_git_destructive_or_bypass(argv: list[str]) -> str | None:
+    """Block hook-bypass commits (--no-verify/-n) and destructive local resets/cleans."""
+    subcmd, sub_idx = _git_subcommand(argv)
+    if subcmd is None:
+        return None
+    args = argv[sub_idx + 1 :]
+    if subcmd == "commit":
+        long_value_flags = {
+            "--message", "--file", "--reuse-message", "--reedit-message", "--template",
+            "--author", "--date", "--cleanup", "--fixup", "--squash", "--pathspec-from-file",
+        }
+        short_value_chars = set("mFCct")
+        short_optional_attached_chars = set("Su")
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            if tok == "--":
+                break
+            if tok in long_value_flags:
+                idx += 2
+                continue
+            if tok == "--no-verify":
+                return (
+                    "Blocked by Patpat safety guard: `git commit --no-verify` bypasses repository pre-commit checks. "
+                    "Fix the failing hook or ask the user to run the bypass manually."
+                )
+            if tok.startswith("--"):
+                idx += 1
+                continue
+            if tok.startswith("-") and len(tok) > 1:
+                chars = tok[1:]
+                pos = 0
+                consumed_next = False
+                while pos < len(chars):
+                    ch = chars[pos]
+                    if ch in short_value_chars:
+                        if pos == len(chars) - 1:
+                            consumed_next = True
+                        break
+                    if ch in short_optional_attached_chars:
+                        break
+                    if ch == "n":
+                        return (
+                            "Blocked by Patpat safety guard: `git commit -n` (`--no-verify`) bypasses repository pre-commit checks. "
+                            "Fix the failing hook or ask the user to run the bypass manually."
+                        )
+                    pos += 1
+                idx += 2 if consumed_next else 1
+                continue
+            idx += 1
+    elif subcmd == "reset":
+        for tok in args:
+            if tok == "--":
+                break
+            if tok == "--hard":
+                return (
+                    "Blocked by Patpat safety guard: `git reset --hard` permanently discards uncommitted local work. "
+                    "Use a reversible alternative (`git stash`, `git reset --soft`) or get explicit user confirmation."
+                )
+    elif subcmd == "clean":
+        has_force = False
+        has_dry_run = False
+        idx = 0
+        while idx < len(args):
+            tok = args[idx]
+            if tok == "--":
+                break
+            if tok == "--exclude":
+                idx += 2
+                continue
+            if tok.startswith("--exclude="):
+                idx += 1
+                continue
+            if tok == "--dry-run":
+                has_dry_run = True
+            elif tok == "--force":
+                has_force = True
+            elif tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+                chars = tok[1:]
+                pos = 0
+                consumed_next = False
+                while pos < len(chars):
+                    ch = chars[pos]
+                    if ch == "e":
+                        if pos == len(chars) - 1:
+                            consumed_next = True
+                        break
+                    if ch == "n":
+                        has_dry_run = True
+                    elif ch == "f":
+                        has_force = True
+                    pos += 1
+                idx += 2 if consumed_next else 1
+                continue
+            idx += 1
+        if has_force and not has_dry_run:
+            return (
+                "Blocked by Patpat safety guard: `git clean -f` permanently deletes untracked files. "
+                "Preview with `git clean -n` first or get explicit user confirmation."
+            )
+    return None
+
+
 def _check_attribution_block(text: str) -> str | None:
     hits = find_attribution(text)
     if not hits:
@@ -640,7 +743,7 @@ def _evaluate_bash_command_inner(command: str, depth: int) -> tuple[str | None, 
             continue
         exe = _executable_name(argv[0])
         if exe == "git":
-            reason = _check_git_push(argv)
+            reason = _check_git_push(argv) or _check_git_destructive_or_bypass(argv)
             if reason:
                 return reason, check_attribution
             subcmd, _ = _git_subcommand(argv)
@@ -952,6 +1055,21 @@ def self_test() -> int:
         ("double-quoted dollar-paren git push -f blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'echo "$(git push -f origin main)"'}}), 2),
         ("double-quoted dollar-paren gh pr merge --auto blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'X="$(gh pr merge 42 --auto)"'}}), 2),
         ("single-quoted dollar-paren git push -f passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo '$(git push -f origin main)'"}}), 0),
+        # Wave 1 hardening: --no-verify/-n commit bypass and destructive local reset/clean
+        ("git commit --no-verify blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit --no-verify -m 'fix'"}}), 2),
+        ("git commit -n blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -nm 'fix'"}}), 2),
+        ("git commit -S --no-verify bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -S --no-verify -m 'fix'"}}), 2),
+        ("git commit -u -n bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -u -n -m 'fix'"}}), 2),
+        ("git commit message mentioning -n passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m 'handle -n flag'"}}), 0),
+        ("git commit attached -m containing n passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -m'fix null bug'"}}), 0),
+        ("git commit -am with -n message passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -am '-no-op'"}}), 0),
+        ("git commit -uno passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git commit -uno -m 'ok'"}}), 0),
+        ("git reset --hard blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git reset --hard HEAD~1"}}), 2),
+        ("git reset --soft passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git reset --soft HEAD~1"}}), 0),
+        ("git clean -fd blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -fd"}}), 2),
+        ("git clean -f -enode_modules bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -f -enode_modules"}}), 2),
+        ("git clean -f -e -n bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -f -e -n"}}), 2),
+        ("git clean -nd dry-run passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -nd"}}), 0),
     ]
     failed: list[str] = []
     for name, raw_input, expected_code in cases:

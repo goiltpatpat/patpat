@@ -131,7 +131,19 @@ TEST_SKIP_CALL_NAMES = {
     "it.skip",
 }
 
-JS_TEST_SKIP_CALL_RE = re.compile(r"(?<![\w$.])(test\.skip|it\.skip)\s*\(")
+JS_TEST_SKIP_CALL_RE = re.compile(
+    r"(?<![\w$.])(test\.skip|it\.skip|describe\.skip|xit|xtest|xdescribe|test\.todo|it\.todo|test\.fixme)\s*\("
+)
+JS_EMPTY_CATCH_RE = re.compile(
+    r"(?:\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}|\.catch\s*\(\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\))"
+)
+TEST_FILE_RE = re.compile(
+    r"(?:^|/)(?:tests?/.*|test_[^/]+\.py|[^/]+_test\.py|[^/]+\.(?:test|spec)\.(?:[cm]?[jt]sx?))$",
+    re.IGNORECASE,
+)
+TEST_ASSERTION_OR_DEF_RE = re.compile(
+    r"^\s*(?:assert\b|self\.assert\w*\(|(?:with\s+)?pytest\.raises\b|(?:await\s+)?expect\s*\(|def\s+test_|async\s+def\s+test_|(?:it|test)\s*\()"
+)
 
 
 def get_decorator_name(dec: ast.expr) -> str:
@@ -191,7 +203,7 @@ def handler_has_raise(handler: ast.ExceptHandler) -> bool:
 
 
 def check_broad_exceptions(tree: ast.AST, file_path: str) -> list[Violation]:
-    """Rule 19: detect silent broad exception swallowing."""
+    """Rule 19: detect silent broad exception swallowing (try/except and contextlib.suppress)."""
     violations: list[Violation] = []
     for node in ast.walk(tree):
         handlers = []
@@ -212,6 +224,118 @@ def check_broad_exceptions(tree: ast.AST, file_path: str) -> list[Violation]:
                         rule="Rule 19",
                         category="broad-exception-swallowing",
                         message=f"broad exception caught ({desc}) and swallowed without re-raise",
+                        end_line=end_line,
+                    )
+                )
+
+        if isinstance(node, ast.Call):
+            call_name = get_call_name(node.func)
+            if call_name in ("contextlib.suppress", "suppress"):
+                for arg in node.args:
+                    is_broad, desc = is_broad_exception_type(arg)
+                    if is_broad:
+                        exc_label = arg.id if isinstance(arg, ast.Name) else (arg.attr if isinstance(arg, ast.Attribute) else desc)
+                        end_line = getattr(node, "end_lineno", node.lineno)
+                        violations.append(
+                            Violation(
+                                file_path=file_path,
+                                line=node.lineno,
+                                col=node.col_offset + 1,
+                                rule="Rule 19",
+                                category="broad-exception-swallowing",
+                                message=f"broad exception suppressed via '{call_name}({exc_label})'",
+                                end_line=end_line,
+                            )
+                        )
+                        break
+    return violations
+
+
+def _is_test_file_path(file_path: str) -> bool:
+    norm = str(file_path).replace("\\", "/")
+    return bool(TEST_FILE_RE.search(norm))
+
+
+def _is_docstring_expr(stmt: ast.stmt) -> bool:
+    return (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Constant)
+        and isinstance(stmt.value.value, str)
+    )
+
+
+def _is_empty_stub_stmt(stmt: ast.stmt) -> bool:
+    if isinstance(stmt, ast.Pass):
+        return True
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis:
+        return True
+    return False
+
+
+def check_test_integrity(tree: ast.AST, file_path: str) -> list[Violation]:
+    """Rule 20: detect tautological test stubs and arbitrary sleep calls inside test files."""
+    if not _is_test_file_path(file_path):
+        return []
+    violations: list[Violation] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            effective_body = list(node.body)
+            if effective_body and _is_docstring_expr(effective_body[0]):
+                effective_body = effective_body[1:]
+            if not effective_body or all(_is_empty_stub_stmt(s) for s in effective_body):
+                end_line = getattr(node, "end_lineno", node.lineno)
+                violations.append(
+                    Violation(
+                        file_path=file_path,
+                        line=node.lineno,
+                        col=node.col_offset + 1,
+                        rule="Rule 20",
+                        category="tautological-test",
+                        message=f"test '{node.name}' has an empty/pass body with no verification",
+                        end_line=end_line,
+                    )
+                )
+            elif (
+                len(effective_body) == 1
+                and isinstance(effective_body[0], ast.Assert)
+                and isinstance(effective_body[0].test, ast.Constant)
+                and effective_body[0].test.value is True
+            ):
+                stmt = effective_body[0]
+                end_line = getattr(stmt, "end_lineno", stmt.lineno)
+                violations.append(
+                    Violation(
+                        file_path=file_path,
+                        line=stmt.lineno,
+                        col=stmt.col_offset + 1,
+                        rule="Rule 20",
+                        category="tautological-test",
+                        message=f"test '{node.name}' only executes tautological 'assert True'",
+                        end_line=end_line,
+                    )
+                )
+        if isinstance(node, ast.Call):
+            call_name = get_call_name(node.func)
+            if call_name in ("time.sleep", "asyncio.sleep"):
+                if (
+                    call_name == "asyncio.sleep"
+                    and len(node.args) == 1
+                    and not node.keywords
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, (int, float))
+                    and not isinstance(node.args[0].value, bool)
+                    and node.args[0].value == 0
+                ):
+                    continue
+                end_line = getattr(node, "end_lineno", node.lineno)
+                violations.append(
+                    Violation(
+                        file_path=file_path,
+                        line=node.lineno,
+                        col=node.col_offset + 1,
+                        rule="Rule 20",
+                        category="test-sleep-call",
+                        message=f"arbitrary sleep '{call_name}(...)' in test introduces timing flakiness",
                         end_line=end_line,
                     )
                 )
@@ -687,7 +811,7 @@ def _mask_js_non_code(source_text: str) -> str:
 
 
 def check_js_test_skipping(source_text: str, file_path: str) -> list[Violation]:
-    """Rule 20: detect test.skip(...) / it.skip(...) calls in JS/TS outside comments and strings."""
+    """Rule 20: detect test-skipping calls in JS/TS outside comments and strings."""
     violations: list[Violation] = []
     masked = _mask_js_non_code(source_text)
     for line_no, line in enumerate(masked.splitlines(), start=1):
@@ -704,6 +828,31 @@ def check_js_test_skipping(source_text: str, file_path: str) -> list[Violation]:
                     end_line=line_no,
                 )
             )
+    return violations
+
+
+def check_js_silent_catch(source_text: str, file_path: str) -> list[Violation]:
+    """Rule 19: detect empty silent catch blocks / .catch(() => {}) in JS/TS outside comments and strings."""
+    violations: list[Violation] = []
+    masked = _mask_js_non_code(source_text)
+    for match in JS_EMPTY_CATCH_RE.finditer(masked):
+        start_idx = match.start()
+        end_idx = match.end()
+        line_no = masked.count("\n", 0, start_idx) + 1
+        end_line = masked.count("\n", 0, end_idx) + 1
+        line_start = masked.rfind("\n", 0, start_idx) + 1
+        col_no = (start_idx - line_start) + 1
+        violations.append(
+            Violation(
+                file_path=file_path,
+                line=line_no,
+                col=col_no,
+                rule="Rule 19",
+                category="broad-exception-swallowing",
+                message="empty JS/TS catch block silently swallows errors",
+                end_line=end_line,
+            )
+        )
     return violations
 
 
@@ -891,6 +1040,7 @@ def check_source_code(
 
     if Path(file_path).suffix.lower() in JS_TS_EXTENSIONS:
         violations.extend(check_js_test_skipping(source, file_path))
+        violations.extend(check_js_silent_catch(source, file_path))
         return _finalize_violations(violations, allowed_lines)
 
     try:
@@ -922,6 +1072,7 @@ def check_source_code(
     violations.extend(check_broad_exceptions(tree, file_path))
     violations.extend(check_passthrough_wrappers(tree, file_path, all_trees))
     violations.extend(check_test_skipping(tree, file_path))
+    violations.extend(check_test_integrity(tree, file_path))
 
     return _finalize_violations(violations, allowed_lines)
 
@@ -1020,11 +1171,85 @@ def check_stray_scratch_tree(paths: Sequence[Path], root: Path | None = None) ->
     return check_stray_scratch_paths(rel_candidates)
 
 
+def check_diff_test_deletions(diff_text: str) -> list[Violation]:
+    """Rule 20: detect unreplaced deletion of test definitions or assertions in test-file diff hunks."""
+    violations: list[Violation] = []
+    hunk_header = re.compile(r"^@@\s+-([0-9]+)(?:,[0-9]+)?\s+\+([0-9]+)(?:,[0-9]+)?\s+@@")
+    current_file: str | None = None
+    in_hunk = False
+    hunk_new_start = 1
+    deleted_test_lines: list[tuple[int, str]] = []
+    added_test_count = 0
+    current_old_line = 0
+
+    def _flush_hunk() -> None:
+        nonlocal deleted_test_lines, added_test_count
+        if current_file and _is_test_file_path(current_file) and deleted_test_lines and added_test_count == 0:
+            first_line, sample = deleted_test_lines[0]
+            violations.append(
+                Violation(
+                    file_path=current_file,
+                    line=hunk_new_start,
+                    col=1,
+                    rule="Rule 20",
+                    category="deleted-test-or-assertion",
+                    message=(
+                        f"deleted {len(deleted_test_lines)} test/assertion line(s) without replacement "
+                        f"in hunk (e.g. old L{first_line}: {sample.strip()[:60]})"
+                    ),
+                    end_line=hunk_new_start,
+                )
+            )
+        deleted_test_lines = []
+        added_test_count = 0
+
+    for line in diff_text.splitlines():
+        if line.startswith("diff "):
+            _flush_hunk()
+            current_file = None
+            in_hunk = False
+        elif line.startswith("--- "):
+            raw_old = line[4:].strip().replace("\\", "/")
+            if raw_old.startswith("a/"):
+                raw_old = raw_old[2:]
+            if raw_old != "/dev/null":
+                current_file = raw_old
+        elif line.startswith("+++ "):
+            raw_new = line[4:].strip().replace("\\", "/")
+            if raw_new.startswith("b/"):
+                raw_new = raw_new[2:]
+            if raw_new != "/dev/null":
+                current_file = raw_new
+        elif line.startswith("@@ "):
+            _flush_hunk()
+            match = hunk_header.match(line)
+            if match:
+                current_old_line = int(match.group(1))
+                hunk_new_start = max(1, int(match.group(2)))
+                in_hunk = True
+        elif in_hunk and current_file:
+            if line.startswith("-") and not line.startswith("---"):
+                body = line[1:]
+                if TEST_ASSERTION_OR_DEF_RE.match(body):
+                    deleted_test_lines.append((current_old_line, body))
+                current_old_line += 1
+            elif line.startswith("+") and not line.startswith("+++"):
+                body = line[1:]
+                if TEST_ASSERTION_OR_DEF_RE.match(body):
+                    added_test_count += 1
+            elif not line.startswith("\\"):
+                current_old_line += 1
+
+    _flush_hunk()
+    return violations
+
+
 def check_diff_content(diff_text: str, root: Path | None = None) -> list[Violation]:
     """Run linter against files and line numbers specified in unified diff."""
     base_root = root or Path.cwd()
     added_lines_map = parse_unified_diff(diff_text)
     violations: list[Violation] = []
+    violations.extend(check_diff_test_deletions(diff_text))
 
     for rel_path, added_lines in sorted(added_lines_map.items()):
         violations.extend(check_stray_scratch_paths([rel_path]))
@@ -1033,7 +1258,7 @@ def check_diff_content(diff_text: str, root: Path | None = None) -> list[Violati
         file_path = base_root / rel_path
         if file_path.is_file():
             source = file_path.read_text(encoding="utf-8", errors="replace")
-            violations.extend(check_source_code(source, file_path.as_posix(), allowed_lines=added_lines))
+            violations.extend(check_source_code(source, rel_path, allowed_lines=added_lines))
         else:
             # Synthetic reconstruction from patch added lines if file not on disk
             hunk_lines: list[str] = []
@@ -1615,6 +1840,77 @@ def run_self_test() -> int:
     assert_test(
         len(v_ts_exp) == 1 and v_ts_exp[0].category == "linter-suppression" and v_ts_exp[0].line == 1,
         "// @ts-expect-error flagged in TS",
+    )
+
+    # 63. Floor Guard v2: contextlib.suppress(Exception), JS empty catch & extended skips, tautological tests, test sleep, diff test deletion
+    v_supp_broad = check_source_code(
+        "import contextlib\nwith contextlib.suppress(Exception):\n    risky()\n", "app.py"
+    )
+    assert_test(
+        any(v.category == "broad-exception-swallowing" for v in v_supp_broad),
+        "contextlib.suppress(Exception) flagged as broad-exception-swallowing",
+    )
+    v_supp_narrow = check_source_code(
+        "import contextlib\nwith contextlib.suppress(FileNotFoundError):\n    risky()\n", "app.py"
+    )
+    assert_test(
+        len(v_supp_narrow) == 0,
+        "contextlib.suppress(FileNotFoundError) allowed (specific exception)",
+    )
+    v_js_catch = check_source_code("try { run(); } catch (e) {}\npromise.catch(() => {});\n", "app.ts")
+    assert_test(
+        sum(1 for v in v_js_catch if v.category == "broad-exception-swallowing") == 2,
+        "JS/TS empty catch and .catch(() => {}) flagged",
+    )
+    v_js_catch_ok = check_source_code("try { run(); } catch (e) { log(e); }\n", "app.ts")
+    assert_test(len(v_js_catch_ok) == 0, "JS/TS non-empty catch block allowed")
+    v_js_ext_skip = check_source_code("describe.skip('s', () => {});\nxit('a', () => {});\ntest.todo('b');\n", "a.test.ts")
+    assert_test(
+        sum(1 for v in v_js_ext_skip if v.category == "test-skipping-call") == 3,
+        "JS/TS describe.skip, xit, test.todo flagged",
+    )
+    v_taut = check_source_code(
+        "import time\ndef test_empty():\n    pass\ndef test_true():\n    assert True\ndef test_slow():\n    time.sleep(1)\n    assert 1 == 1\n",
+        "tests/test_sample.py",
+    )
+    assert_test(
+        sum(1 for v in v_taut if v.category == "tautological-test") == 2,
+        "tautological empty/assert-True tests flagged in test files",
+    )
+    assert_test(
+        sum(1 for v in v_taut if v.category == "test-sleep-call") == 1,
+        "time.sleep flagged in test files",
+    )
+    v_prod_sleep = check_source_code("import time\ndef backoff():\n    time.sleep(0.1)\n", "src/retry.py")
+    assert_test(len(v_prod_sleep) == 0, "time.sleep in production code not flagged as test-sleep-call")
+
+    diff_del_only = (
+        "diff --git a/tests/test_auth.py b/tests/test_auth.py\n"
+        "--- a/tests/test_auth.py\n"
+        "+++ b/tests/test_auth.py\n"
+        "@@ -1,4 +1,3 @@\n"
+        " def test_login():\n"
+        "     res = login()\n"
+        "-    assert res.ok\n"
+        "     return res\n"
+    )
+    v_del = check_diff_test_deletions(diff_del_only)
+    assert_test(
+        len(v_del) == 1 and v_del[0].category == "deleted-test-or-assertion",
+        "unreplaced assertion deletion in test diff flagged",
+    )
+    diff_del_replaced = (
+        "diff --git a/tests/test_auth.py b/tests/test_auth.py\n"
+        "--- a/tests/test_auth.py\n"
+        "+++ b/tests/test_auth.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        " def test_login():\n"
+        "-    assert res == 1\n"
+        "+    assert res.status == 200\n"
+    )
+    assert_test(
+        len(check_diff_test_deletions(diff_del_replaced)) == 0,
+        "replaced assertion in test diff not flagged",
     )
 
     print(f"unslop_ast_check self-test passed: {test_cases_run} test cases.")
