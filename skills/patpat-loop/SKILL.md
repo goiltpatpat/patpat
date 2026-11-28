@@ -19,7 +19,7 @@ Explicit invocation persists across turns (report `current-turn-only` after rest
 
 Classify from signals: reversibility, uncertainty, blast radius, auth, security, billing, secrets, architecture, cross-cutting scope, duration, delivery intent, and parallelism. First activation alone must not force a full protocol read.
 
-For `/patpat <natural language>` in any language, classify silently; for non-trivial work, put goal and smallest move on line 1 (carry it into subagent briefs, PR `## Why`, and final report), then dispatch to the earliest unsettled specialist (chain via `metadata.patpat.ontology` for compound tasks; skip `route-catalog.md` and `execution-graph.md` for local Shape 0/1).
+For `/patpat <natural language>` in any language, classify silently; for non-trivial work, put goal and smallest move on line 1 (carry it into subagent briefs, PR `## Why`, and final report), then dispatch to the earliest unsettled specialist (chain via `metadata.patpat.ontology` for compound tasks; skip `route-catalog.md` and `execution-graph.md` for local Shape 0/1). Keep internal routing labels, ontology jargon, and ceremony silent in user-facing replies: stay quiet when checks are clean and surface only concrete findings, decisions, or proofs.
 
 Triggers: Code -> shape first · Cross-boundary -> `patpat-architect` · Contested -> `patpat-interrogate` · Measured delta -> explain-the-number + `references/benchmark-checklist.md` · Noisy/vague -> restate plainly first.
 
