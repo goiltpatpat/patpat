@@ -31,6 +31,8 @@ FLOOR_GUARD_CATEGORIES = frozenset({
     "deleted-test-or-assertion",
 })
 MAX_UNTRACKED_SCAN_BYTES = 256 * 1024
+VALID_REVIEW_AXES = frozenset({"spec-fidelity", "standards-compliance"})
+VALID_REVIEW_ISOLATIONS = frozenset({"parallel-fresh", "serial"})
 
 
 class ReviewVerificationError(ValueError):
@@ -226,6 +228,24 @@ def verify_review_data(data: Any, path: Path) -> dict[str, Any]:
     head_sha = data.get("head_sha") or data.get("head")
     if not isinstance(head_sha, str) or SHA_PATTERN.fullmatch(head_sha.strip()) is None:
         raise ReviewVerificationError(f"review receipt at {path} missing valid hexadecimal head_sha")
+    if "axes" in data and data["axes"] is not None:
+        axes = data["axes"]
+        if (
+            not isinstance(axes, list)
+            or not axes
+            or any(not isinstance(a, str) or a not in VALID_REVIEW_AXES for a in axes)
+        ):
+            raise ReviewVerificationError(
+                f"review receipt at {path} has invalid axes: {axes!r} "
+                f"(expected non-empty subset of {sorted(VALID_REVIEW_AXES)})"
+            )
+    if "isolation" in data and data["isolation"] is not None:
+        isolation = data["isolation"]
+        if not isinstance(isolation, str) or isolation not in VALID_REVIEW_ISOLATIONS:
+            raise ReviewVerificationError(
+                f"review receipt at {path} has invalid isolation: {isolation!r} "
+                f"(expected one of {sorted(VALID_REVIEW_ISOLATIONS)})"
+            )
     return data
 
 
@@ -370,6 +390,7 @@ def verify_review(
     check_diff: bool = True,
     base_ref: str | None = None,
     proof_receipt_path: Path | None = None,
+    require_isolated_axes: bool = False,
 ) -> dict[str, Any]:
     if not receipt_path.is_file():
         raise ReviewVerificationError(f"missing review receipt: {receipt_path}")
@@ -383,6 +404,14 @@ def verify_review(
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ReviewVerificationError(f"invalid JSON in review receipt: {error}") from error
     verified_data = verify_review_data(data, receipt_path)
+    if require_isolated_axes:
+        axes = set(verified_data.get("axes") or ())
+        isolation = verified_data.get("isolation")
+        if axes != set(VALID_REVIEW_AXES) or isolation != "parallel-fresh":
+            raise ReviewVerificationError(
+                f"review receipt at {receipt_path} does not satisfy --require-isolated-axes "
+                f"(axes={sorted(axes)!r}, isolation={isolation!r})"
+            )
     head_sha = str(verified_data.get("head_sha") or verified_data.get("head") or "")
     if proof_receipt_path is not None:
         _verify_proof_receipt(proof_receipt_path, expected_head_sha=head_sha or None)
@@ -794,6 +823,67 @@ def self_test() -> int:
         else:
             raise AssertionError("verify_review accepted stale proof receipt with mismatched git_head")
 
+        # 18. Optional axes & isolation telemetry validation and --require-isolated-axes gate
+        bad_axes = repo.parent / "bad_axes.json"
+        bad_axes.write_text(
+            json.dumps({
+                "kind": "patpat-review-receipt",
+                "schema_version": 1,
+                "verdict": "pass",
+                "actor": "reviewer",
+                "summary": "bad axes",
+                "head_sha": head_del,
+                "axes": ["made-up-axis"],
+            }),
+            encoding="utf-8",
+        )
+        try:
+            verify_review(bad_axes)
+        except ReviewVerificationError as err:
+            if "invalid axes" not in str(err):
+                raise AssertionError(f"expected invalid axes error, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted invalid review axes")
+
+        serial_rec = repo.parent / "serial_rec.json"
+        serial_rec.write_text(
+            json.dumps({
+                "kind": "patpat-review-receipt",
+                "schema_version": 1,
+                "verdict": "pass",
+                "actor": "reviewer",
+                "summary": "serial review",
+                "head_sha": head_del,
+                "axes": ["spec-fidelity", "standards-compliance"],
+                "isolation": "serial",
+            }),
+            encoding="utf-8",
+        )
+        verify_review(serial_rec)
+        try:
+            verify_review(serial_rec, require_isolated_axes=True)
+        except ReviewVerificationError as err:
+            if "--require-isolated-axes" not in str(err):
+                raise AssertionError(f"expected isolated-axes failure, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted serial review under require_isolated_axes=True")
+
+        isolated_rec = repo.parent / "isolated_rec.json"
+        isolated_rec.write_text(
+            json.dumps({
+                "kind": "patpat-review-receipt",
+                "schema_version": 1,
+                "verdict": "pass",
+                "actor": "reviewer",
+                "summary": "parallel fresh double-blind review",
+                "head_sha": head_del,
+                "axes": ["spec-fidelity", "standards-compliance"],
+                "isolation": "parallel-fresh",
+            }),
+            encoding="utf-8",
+        )
+        verify_review(isolated_rec, require_isolated_axes=True)
+
     print("Review verifier self-test passed.")
     return 0
 
@@ -816,6 +906,11 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help="optional path to patpat-proof-receipt/v1 JSON to verify freshness and HEAD match",
     )
+    parser.add_argument(
+        "--require-isolated-axes",
+        action="store_true",
+        help="require review receipt to record both spec-fidelity and standards-compliance axes with isolation='parallel-fresh'",
+    )
     parser.add_argument("--self-test", action="store_true", help="run self-test")
     args = parser.parse_args(argv)
 
@@ -831,6 +926,7 @@ def main(argv: list[str] | None = None) -> int:
             check_diff=not args.skip_diff_check,
             base_ref=args.base_ref,
             proof_receipt_path=args.proof_receipt,
+            require_isolated_axes=args.require_isolated_axes,
         )
         if args.skip_diff_check:
             print(
