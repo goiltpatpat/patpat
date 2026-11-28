@@ -940,6 +940,84 @@ def build_remediation_hint(failing_diagnostics: list[str], errors: list[str]) ->
     return base
 
 
+_TRIVIAL_ACTION_RE = re.compile(
+    r"^\s*(?:echo\b|printf\b|true\b|:\s*$|exit\s+0\s*$|python3?\s+-c\s+[\"']print\()",
+    re.IGNORECASE,
+)
+_RUNTIME_SURFACE_RE = re.compile(
+    r"\b(?:http|https|api|endpoint|server|browser|ui|database|db|cli|test\s+suite|pytest|vitest|jest)\b",
+    re.IGNORECASE,
+)
+
+
+def _capture_candidate_snapshot(cwd: Path | None) -> dict[str, Any] | None:
+    """Capture git HEAD, clean-worktree flag, and diff SHA-256 when inside a Git repo."""
+    import hashlib
+
+    work_dir = cwd or Path.cwd()
+    try:
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=work_dir,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    if head.returncode != 0 or not head.stdout.strip():
+        return None
+    git_head = head.stdout.strip()
+    worktree_clean: bool | None = None
+    diff_sha256: str | None = None
+    try:
+        st = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=work_dir,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if st.returncode == 0:
+            worktree_clean = not bool(st.stdout.strip())
+        df = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=work_dir,
+            check=False,
+            capture_output=True,
+            timeout=5,
+        )
+        if df.returncode == 0:
+            diff_sha256 = hashlib.sha256(df.stdout).hexdigest()
+    except (subprocess.SubprocessError, OSError):
+        pass
+    return {
+        "git_head": git_head,
+        "worktree_clean": worktree_clean,
+        "diff_sha256": diff_sha256,
+    }
+
+
+def _detect_proxy_warnings(contract: ProofContract) -> list[str]:
+    """Emit non-blocking advisory warnings when an action looks like a trivial proxy for a runtime surface."""
+    warnings: list[str] = []
+    if (
+        not any(op in contract.action for op in ("|", "&&", ";"))
+        and _TRIVIAL_ACTION_RE.match(contract.action)
+        and _RUNTIME_SURFACE_RE.search(contract.surface)
+    ):
+        warnings.append(
+            "trivial_action_suspected: action appears to be a no-op/print stub while surface names a runtime target"
+        )
+    return warnings
+
+
 def evaluate_contract(
     contract: ProofContract,
     timeout: float | None = None,
@@ -1057,6 +1135,8 @@ def evaluate_contract(
 
     passed = (len(errors) == 0)
     verdict = "pass" if passed else "fail"
+    candidate_snapshot = _capture_candidate_snapshot(cwd)
+    proxy_warnings = _detect_proxy_warnings(contract)
 
     receipt: dict[str, Any] = {
         "schema": "patpat-proof-receipt/v1",
@@ -1064,6 +1144,7 @@ def evaluate_contract(
         "passed": passed,
         "claim": contract.claim,
         "surface": contract.surface,
+        "candidate": candidate_snapshot,
         "action": {
             "command": contract.action,
             "exit_code": action_res.exit_code if action_res else -1,
@@ -1077,6 +1158,7 @@ def evaluate_contract(
         "diagnostics": diagnostics,
         "failing_diagnostics": failing_diagnostics,
         "remediation_hint": remediation_hint,
+        "warnings": proxy_warnings,
         "cleanup": cleanup_rec,
         "falsification": falsification_rec,
         "contract": contract.to_dict(),
@@ -1755,6 +1837,23 @@ cleanup: true
         r37c = evaluate_contract(c37c, cwd=tmp_path)
         assert r37c["passed"] is False, "Case 37c should fail on inline stderr_not_contains"
         assert r37c["diagnostics"]["stderr_invariants_satisfied"] is False
+        cases_run += 1
+
+        # 38. Candidate snapshot field and non-blocking proxy warnings
+        assert "candidate" in r37a, "receipt missing candidate field"
+        assert "warnings" in r37a and r37a["warnings"] == [], f"unexpected warnings: {r37a.get('warnings')}"
+        c38 = parse_contract(json.dumps({
+            "claim": "API endpoint returns 200",
+            "surface": "live HTTP API endpoint",
+            "action": "echo ok",
+            "expect": {"exit_code": 0, "stdout_contains": "ok"},
+            "cleanup": "none",
+        }))
+        r38 = evaluate_contract(c38, cwd=tmp_path)
+        assert r38["passed"] is True, "proxy warning must remain advisory (non-blocking)"
+        assert any("trivial_action_suspected" in w for w in r38.get("warnings", [])), (
+            f"expected trivial_action_suspected warning, got: {r38.get('warnings')}"
+        )
         cases_run += 1
 
     print(f"eval_proof_contract self-test passed: {cases_run} cases ok")

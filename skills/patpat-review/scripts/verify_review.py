@@ -27,7 +27,10 @@ FLOOR_GUARD_CATEGORIES = frozenset({
     "linter-suppression",
     "broad-exception-swallowing",
     "stray-scratch-artifact",
+    "tautological-test",
+    "deleted-test-or-assertion",
 })
+MAX_UNTRACKED_SCAN_BYTES = 256 * 1024
 
 
 class ReviewVerificationError(ValueError):
@@ -156,7 +159,12 @@ def _collect_review_diff(root: Path, base_ref: str | None = None) -> tuple[str, 
     return "\n".join(diff_chunks), untracked_paths
 
 
-def check_floor_guard(root: Path, base_ref: str | None = None) -> list[str]:
+def check_floor_guard(
+    root: Path,
+    base_ref: str | None = None,
+    *,
+    allow_test_deletion: bool = False,
+) -> list[str]:
     """Run unslop Floor Guard checks on candidate diff and untracked files."""
     unslop = _load_unslop_module()
     if unslop is None:
@@ -169,7 +177,26 @@ def check_floor_guard(root: Path, base_ref: str | None = None) -> list[str]:
         violations.extend(unslop.check_diff_content(diff_text, root=root))
     if untracked_paths:
         violations.extend(unslop.check_stray_scratch_paths(untracked_paths))
-    floor_hits = [v for v in violations if v.category in FLOOR_GUARD_CATEGORIES]
+        supported_exts = getattr(unslop, "SUPPORTED_EXTENSIONS", frozenset({".py", ".js", ".ts", ".jsx", ".tsx"}))
+        for rel in untracked_paths:
+            if Path(rel).suffix.lower() not in supported_exts:
+                continue
+            candidate_file = root / rel
+            if not candidate_file.is_file() or candidate_file.is_symlink():
+                continue
+            try:
+                if candidate_file.stat().st_size > MAX_UNTRACKED_SCAN_BYTES:
+                    continue
+                src = candidate_file.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            violations.extend(unslop.check_source_code(src, rel))
+    active_categories = (
+        FLOOR_GUARD_CATEGORIES - {"deleted-test-or-assertion"}
+        if allow_test_deletion
+        else FLOOR_GUARD_CATEGORIES
+    )
+    floor_hits = [v for v in violations if v.category in active_categories]
     seen: set[str] = set()
     diagnostics: list[str] = []
     for v in floor_hits:
@@ -300,12 +327,49 @@ def _verify_clean_worktree(root: Path, receipt_path: Path | None = None) -> None
         )
 
 
+def _verify_proof_receipt(proof_receipt_path: Path, expected_head_sha: str | None = None) -> None:
+    if not proof_receipt_path.is_file():
+        raise ReviewVerificationError(f"missing proof receipt: {proof_receipt_path}")
+    if proof_receipt_path.stat().st_size > MAX_RECEIPT_BYTES:
+        raise ReviewVerificationError(f"proof receipt exceeds {MAX_RECEIPT_BYTES} byte limit")
+    try:
+        pdata = json.loads(proof_receipt_path.read_bytes().decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ReviewVerificationError(f"invalid JSON in proof receipt: {error}") from error
+    if not isinstance(pdata, dict) or pdata.get("schema") != "patpat-proof-receipt/v1":
+        raise ReviewVerificationError(f"unsupported proof receipt schema at {proof_receipt_path}")
+    if pdata.get("verdict") != "pass" or pdata.get("passed") is not True:
+        raise ReviewVerificationError(
+            f"proof receipt at {proof_receipt_path} is not passing (verdict={pdata.get('verdict')!r})"
+        )
+    candidate = pdata.get("candidate")
+    if expected_head_sha:
+        if not isinstance(candidate, dict):
+            raise ReviewVerificationError(
+                f"proof receipt at {proof_receipt_path} missing candidate snapshot required for HEAD {expected_head_sha!r}"
+            )
+        proof_head = candidate.get("git_head")
+        if not isinstance(proof_head, str) or not proof_head.strip():
+            raise ReviewVerificationError(
+                f"proof receipt at {proof_receipt_path} missing candidate.git_head"
+            )
+        if proof_head.strip().lower() != expected_head_sha.strip().lower():
+            raise ReviewVerificationError(
+                f"proof receipt git_head {proof_head!r} does not match review head_sha {expected_head_sha!r}"
+            )
+        if candidate.get("worktree_clean") is not True:
+            raise ReviewVerificationError(
+                f"proof receipt at {proof_receipt_path} was captured on a dirty or unknown worktree (worktree_clean={candidate.get('worktree_clean')!r})"
+            )
+
+
 def verify_review(
     receipt_path: Path,
     root: Path | None = None,
     *,
     check_diff: bool = True,
     base_ref: str | None = None,
+    proof_receipt_path: Path | None = None,
 ) -> dict[str, Any]:
     if not receipt_path.is_file():
         raise ReviewVerificationError(f"missing review receipt: {receipt_path}")
@@ -319,10 +383,20 @@ def verify_review(
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ReviewVerificationError(f"invalid JSON in review receipt: {error}") from error
     verified_data = verify_review_data(data, receipt_path)
+    head_sha = str(verified_data.get("head_sha") or verified_data.get("head") or "")
+    if proof_receipt_path is not None:
+        _verify_proof_receipt(proof_receipt_path, expected_head_sha=head_sha or None)
     if root is not None:
         _verify_git_head_binding(root, verified_data)
         if check_diff:
-            floor_violations = check_floor_guard(root, base_ref=base_ref)
+            allow_del = (verified_data.get("allow_test_deletion") is True) or bool(
+                str(verified_data.get("test_deletion_reason") or "").strip()
+            )
+            floor_violations = check_floor_guard(
+                root,
+                base_ref=base_ref,
+                allow_test_deletion=allow_del,
+            )
             if floor_violations:
                 details = "\n".join(f"  - {item}" for item in floor_violations)
                 raise ReviewVerificationError(f"Floor Guard violations detected in review diff:\n{details}")
@@ -611,6 +685,115 @@ def self_test() -> int:
                 raise AssertionError("verify_review exempted an untracked symlink pointing to receipt_path")
             link_path.unlink()
 
+        # 16. Deleted test assertion blocked by default, allowed with explicit test_deletion_reason
+        test_file = repo / "test_feature.py"
+        test_file.write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
+        git("add", "test_feature.py")
+        git("commit", "-m", "add test")
+        test_file.write_text("def test_ok():\n    x = 1\n", encoding="utf-8")
+        git("add", "test_feature.py")
+        git("commit", "-m", "drop assertion")
+        head_del = git("rev-parse", "HEAD")
+        expected_path.write_text(
+            json.dumps({
+                "kind": "patpat-review-receipt",
+                "schema_version": 1,
+                "verdict": "pass",
+                "actor": "reviewer",
+                "summary": "reviewed",
+                "head_sha": head_del,
+            }),
+            encoding="utf-8",
+        )
+        try:
+            verify_review(expected_path, root=repo, base_ref="HEAD~1")
+        except ReviewVerificationError as err:
+            if "deleted-test-or-assertion" not in str(err):
+                raise AssertionError(f"expected deleted-test-or-assertion, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted unreplaced test assertion deletion")
+
+        expected_path.write_text(
+            json.dumps({
+                "kind": "patpat-review-receipt",
+                "schema_version": 1,
+                "verdict": "pass",
+                "actor": "reviewer",
+                "summary": "intentional test cleanup",
+                "head_sha": head_del,
+                "test_deletion_reason": "obsolete test removed during refactor",
+            }),
+            encoding="utf-8",
+        )
+        verify_review(expected_path, root=repo, base_ref="HEAD~1")
+
+        # 17. Proof receipt linkage checks pass verdict, candidate.git_head match, and clean worktree
+        proof_ok = repo.parent / "proof_ok.json"
+        proof_ok.write_text(
+            json.dumps({
+                "schema": "patpat-proof-receipt/v1",
+                "verdict": "pass",
+                "passed": True,
+                "candidate": {"git_head": head_del, "worktree_clean": True},
+            }),
+            encoding="utf-8",
+        )
+        verify_review(expected_path, root=repo, base_ref="HEAD~1", proof_receipt_path=proof_ok)
+
+        proof_dirty = repo.parent / "proof_dirty.json"
+        proof_dirty.write_text(
+            json.dumps({
+                "schema": "patpat-proof-receipt/v1",
+                "verdict": "pass",
+                "passed": True,
+                "candidate": {"git_head": head_del, "worktree_clean": False},
+            }),
+            encoding="utf-8",
+        )
+        try:
+            verify_review(expected_path, root=repo, base_ref="HEAD~1", proof_receipt_path=proof_dirty)
+        except ReviewVerificationError as err:
+            if "worktree_clean" not in str(err):
+                raise AssertionError(f"expected dirty proof worktree error, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted proof receipt captured on dirty worktree")
+
+        proof_nocand = repo.parent / "proof_nocand.json"
+        proof_nocand.write_text(
+            json.dumps({
+                "schema": "patpat-proof-receipt/v1",
+                "verdict": "pass",
+                "passed": True,
+                "candidate": None,
+            }),
+            encoding="utf-8",
+        )
+        try:
+            verify_review(expected_path, root=repo, base_ref="HEAD~1", proof_receipt_path=proof_nocand)
+        except ReviewVerificationError as err:
+            if "missing candidate snapshot" not in str(err):
+                raise AssertionError(f"expected missing candidate snapshot error, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted proof receipt with missing candidate snapshot")
+
+        proof_stale = repo.parent / "proof_stale.json"
+        proof_stale.write_text(
+            json.dumps({
+                "schema": "patpat-proof-receipt/v1",
+                "verdict": "pass",
+                "passed": True,
+                "candidate": {"git_head": "0" * 40, "worktree_clean": True},
+            }),
+            encoding="utf-8",
+        )
+        try:
+            verify_review(expected_path, root=repo, base_ref="HEAD~1", proof_receipt_path=proof_stale)
+        except ReviewVerificationError as err:
+            if "does not match review head_sha" not in str(err):
+                raise AssertionError(f"expected stale proof_head error, got: {err}")
+        else:
+            raise AssertionError("verify_review accepted stale proof receipt with mismatched git_head")
+
     print("Review verifier self-test passed.")
     return 0
 
@@ -628,6 +811,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip unslop Floor Guard diff check (receipt schema and HEAD binding still verified)",
     )
+    parser.add_argument(
+        "--proof-receipt",
+        type=Path,
+        help="optional path to patpat-proof-receipt/v1 JSON to verify freshness and HEAD match",
+    )
     parser.add_argument("--self-test", action="store_true", help="run self-test")
     args = parser.parse_args(argv)
 
@@ -642,6 +830,7 @@ def main(argv: list[str] | None = None) -> int:
             root=root,
             check_diff=not args.skip_diff_check,
             base_ref=args.base_ref,
+            proof_receipt_path=args.proof_receipt,
         )
         if args.skip_diff_check:
             print(
