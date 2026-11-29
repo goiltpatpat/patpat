@@ -1588,7 +1588,7 @@ def validate_root(root: Path) -> list[str]:
         if manifest.get("name") != "patpat":
             errors.append(f"{manifests[host]}: name must be patpat")
     allowed_manifest_keys = {
-        "antigravity": {"$schema", "name", "description", "logo"},
+        "antigravity": {"$schema", "name", "version", "description", "logo"},
         "cursor": {
             "name", "displayName", "version", "description", "author", "homepage",
             "repository", "license", "keywords", "category", "tags", "skills",
@@ -1630,8 +1630,11 @@ def validate_root(root: Path) -> list[str]:
             errors.append(f"{manifests[host]}: skills must point to ./skills/")
     cursor_version = parsed.get("cursor", {}).get("version")
     codex_version = parsed.get("codex", {}).get("version")
+    antigravity_version = parsed.get("antigravity", {}).get("version")
     if cursor_version != codex_version:
         errors.append("Cursor and Codex manifest versions must match")
+    if antigravity_version is not None and antigravity_version != cursor_version:
+        errors.append("Antigravity manifest version must match Cursor and Codex manifest versions")
     if not isinstance(cursor_version, str) or not SEMVER_PATTERN.fullmatch(cursor_version):
         errors.append("Cursor and Codex manifest version must be valid semantic versioning")
 

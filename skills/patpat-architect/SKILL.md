@@ -28,12 +28,7 @@ Read repository truth, smallest safe change, preserve safety, subtract before yo
 
 ## Deep Modules & Layering
 
-Use **Deep Modules** terms: *Module* (hides complexity behind a clear boundary), *Interface* (narrow public surface), *Implementation* (hidden mechanics), *Adapter* (thin boundary translator), *Depth* (capability-to-interface ratio), *Seam* (test/substitution boundary).
-
-Keep dependencies pointing inward across unidirectional layers:
-- **Domain Core**: pure entities, state transitions, invariants (no framework, transport, or I/O dependencies).
-- **Application Services**: use cases, command dispatchers, orchestration.
-- **Adapters**: CLI parsers, HTTP/API clients, storage, external providers.
+Prefer deep modules (narrow interface hiding substantial mechanics behind a testable, swappable seam) and keep dependencies pointing inward: **Domain Core** (pure entities, state transitions, invariants — no framework or I/O) ← **Application Services** (use cases, orchestration) ← **Adapters** (CLI, HTTP/API, storage, external providers).
 
 ## Deliverables & Discovery
 

@@ -57,8 +57,6 @@ Show `chart.mmd` as a `mermaid` code block (render images or oversized charts wi
 
 For historical bug maps against a project bug ledger (see [`patpat-formal-verify`](../patpat-formal-verify/SKILL.md#maintain-the-check)), follow [`references/modeling-and-handoff.md`](references/modeling-and-handoff.md#historical-bug-map).
 
-Origin, Patpat changes, and license notices: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
-
 ## Proof closure
 
 Close repository mutations through:
