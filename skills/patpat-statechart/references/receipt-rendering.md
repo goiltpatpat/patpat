@@ -64,6 +64,6 @@ The output contains a case index and, for every case, `.statechart.json`, `.mmd`
 
 ## Design reference
 
-The receipt adapter calls only this skill's Mermaid backend (`scripts/backends/mermaid.ts`) and Pele. It does not call the native command's TLA+ frontend, compiler, graph passes, or TLC runner; it starts from the normalized TLC receipt instead of recompiling TLA+. The hand-off follows the same contract as [`patpat-formal-verify`](../../patpat-formal-verify/SKILL.md): map model actions to code and expected effects, prove mutants fail, and keep model and runtime evidence separate. Origin and license are in [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+The receipt adapter calls only this skill's Mermaid backend (`scripts/backends/mermaid.ts`) and Pele. It does not call the native command's TLA+ frontend, compiler, graph passes, or TLC runner; it starts from the normalized TLC receipt instead of recompiling TLA+. The hand-off follows the same contract as [`patpat-formal-verify`](../../patpat-formal-verify/SKILL.md): map model actions to code and expected effects, prove mutants fail, and keep model and runtime evidence separate.
 
 The blueprint palette and grouped trace framing are inspired by the user's supplied statechart image. Color describes the authored model phase; the red mark describes an invariant break. They are not interchangeable. The local renderer preserves that visual grammar without transmitting receipt data to Pele or another external service.
