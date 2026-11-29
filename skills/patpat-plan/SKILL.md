@@ -20,9 +20,9 @@ Resolve unknowns from repository evidence first; ask only questions whose answer
 
 1. **Skip rule**: skip multi-phase planning for small, single-unit changes—route directly to `patpat-change` or `patpat-debug`.
 2. **Prototype first**: when an observable experiment can settle an open design or sequencing question, run a disposable scratch prototype before locking the plan.
-3. **Write one plan file**: define one falsifiable completion predicate, landing order, dependency graph, and one checkbox section per PR/verifiable unit (each independently returning to a verified state, with rollback hooks, unresolved facts, and authority gates).
-4. **Add verification boxes**: include explicit **unit**, **live**, and **perf** verification checkboxes (marking N/A only when genuinely inapplicable) on every phase/PR section.
-5. **Stop before execution**: remain read-only; present the plan and smallest safe first unit, and hand execution to the matched specialist or `patpat-run`—never implement inside this skill.
+3. **Emit one plan artifact**: write the structured execution plan at `.patpat/plan.json` (run `python3 <loaded-skill-directory>/scripts/verify_plan.py --template` for the canonical schema, then validate with `verify_plan.py --root <workspace-root>`) defining one falsifiable objective, delivery authority, landing order, dependency DAG, disjoint file ownership per unit, and rollback/authority gates.
+4. **Bind verification fields**: populate explicit `observable`, `targeted`, `live`, `performance` (use `N/A: <reason>` only when genuinely inapplicable), and `evidence_binding` fields on every unit.
+5. **Stop before execution**: remain read-only with respect to repository implementation; present the plan and smallest safe first unit, and hand execution to the matched specialist or `patpat-run`—never implement inside this skill.
 
 ## Mutation boundary
 

@@ -448,6 +448,17 @@ def self_test() -> int:
         if len(res["units"]) != 2:
             raise AssertionError("valid plan parsed incorrectly")
 
+        # 10. --template CLI output must parse and pass verify_plan_data
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["--template"])
+        if rc != 0:
+            raise AssertionError(f"--template exited with {rc}")
+        tpl_data = json.loads(buf.getvalue())
+        verify_plan_data(tpl_data, Path("<template>"))
+
     print("Plan verifier self-test passed.")
     return 0
 
@@ -456,11 +467,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("."), help="workspace root (default: current directory)")
     parser.add_argument("--plan", type=Path, help="direct path to plan JSON")
+    parser.add_argument("--template", action="store_true", help="print canonical .patpat/plan.json template to stdout")
     parser.add_argument("--self-test", action="store_true", help="run self-test")
     args = parser.parse_args(argv)
 
     if args.self_test:
         return self_test()
+    if args.template:
+        print(json.dumps(example_plan(), indent=2))
+        return 0
 
     plan_path = args.plan or (args.root / PLAN_RELATIVE)
     try:
