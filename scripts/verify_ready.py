@@ -35,7 +35,7 @@ CORE_SKILLS: dict[str, str] = {
     "ship": "patpat-ship",
     "run": "patpat-run",
 }
-CLI_NAMES = ("agy", "codex", "grok", "cursor")
+CLI_NAMES = ("agy", "claude", "codex", "grok", "cursor")
 
 
 def available_clis() -> list[str]:
@@ -54,6 +54,8 @@ def detect_active_host() -> dict[str, Any]:
         or Path.home().joinpath(".gemini/antigravity-cli").exists()
     ):
         return {"host": "antigravity", "attested": True}
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+        return {"host": "claude-code", "attested": True}
     if os.environ.get("CODEX_ENV"):
         return {"host": "codex", "attested": True}
     if os.environ.get("GROK_ENV"):
@@ -91,18 +93,39 @@ def check_patpat_discovery(skills_dir: Path) -> dict[str, Any]:
     }
 
 
-def check_hook_status(hook_root: Path) -> dict[str, Any]:
-    """Inspect hook files. Does not prove hook execution."""
+def check_hook_status(hook_root: Path, active_host: str | None = None) -> dict[str, Any]:
+    """Inspect hook files with host-aware status. Does not prove hook execution."""
     hooks_config = hook_root / "hooks" / "hooks.json"
+    root_hooks_config = hook_root / "hooks.json"
     hook_script = hook_root / "hooks" / "scripts" / "patpat_loop_state.py"
     safety_script = hook_root / "hooks" / "scripts" / "patpat_safety_guard.py"
     has_config = hooks_config.is_file()
     has_script = hook_script.is_file() and safety_script.is_file()
-    status = "configured" if has_config and has_script else "none"
+    root_hooks_active = False
+    if root_hooks_config.is_file():
+        try:
+            parsed_root = json.loads(root_hooks_config.read_text(encoding="utf-8"))
+            root_hooks_active = isinstance(parsed_root, dict) and bool(parsed_root)
+        except (OSError, json.JSONDecodeError):
+            root_hooks_active = False
+    if active_host in {"antigravity", "cursor"}:
+        if root_hooks_active and has_script:
+            status = "configured"
+            note = None
+        elif has_config and has_script:
+            status = "degraded"
+            note = "hooks: absent -> current-turn-only, prose P1"
+        else:
+            status = "none"
+            note = "hooks: absent -> current-turn-only, prose P1"
+    else:
+        status = "configured" if has_config and has_script else "none"
+        note = None
     return {
         "status": status,
         "config_present": has_config,
         "script_present": has_script,
+        "note": note,
     }
 
 
@@ -155,7 +178,7 @@ def verify_ready(root: Path, target: Path | None = None, as_json: bool = False) 
 
     skills_dir, hook_root = bound
     discovery = check_patpat_discovery(skills_dir)
-    hooks = check_hook_status(hook_root)
+    hooks = check_hook_status(hook_root, active_host=host_info["host"])
     routes = check_core_routes(skills_dir)
     is_ready = discovery["present"] and routes["all_present"]
     payload.update(
@@ -164,6 +187,7 @@ def verify_ready(root: Path, target: Path | None = None, as_json: bool = False) 
             "patpat_present": discovery["present"],
             "patpat_entrypoint": discovery["entrypoint"],
             "hook_status": hooks["status"],
+            "hook_note": hooks.get("note"),
             "core_routes": {
                 "present": f"{routes['present_count']}/{routes['total']}",
                 "routes": routes["present"],
@@ -226,8 +250,11 @@ def run_self_test(root: Path) -> int:
         raise AssertionError("/patpat files were not present in source repo")
 
     hooks = check_hook_status(root)
-    if hooks["status"] not in {"configured", "none"}:
+    if hooks["status"] not in {"configured", "degraded", "none"}:
         raise AssertionError(f"unexpected hook status: {hooks['status']}")
+    agy_hooks = check_hook_status(root, active_host="antigravity")
+    if agy_hooks["status"] != "degraded" or not agy_hooks.get("note"):
+        raise AssertionError(f"expected degraded hook status for antigravity with empty root hooks.json, got: {agy_hooks}")
 
     routes = check_core_routes(skills_dir)
     if not routes["all_present"]:

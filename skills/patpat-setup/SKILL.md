@@ -12,17 +12,19 @@ Before following this skill, apply the [skill state and mutation gate](../patpat
 
 When invoked directly, read the [operating protocol](../patpat-loop/references/operating-protocol.md) in full. Do not load the router.
 
-Inspect the host, available CLI, source location, requested scope, and existing installation before changing anything. Keep compatibility questions read-only. Native install, update, and removal require current user authority for the exact host and user scope. Prefer the host-native plugin manager for Cursor, Codex, or Antigravity. Use `scripts/install_skills.py` from a canonical source checkout only when the user selects an explicit compatible skills directory.
+Inspect the host, available CLI, source location, requested scope, and existing installation before changing anything. Keep compatibility questions read-only. Native install, update, and removal require current user authority for the exact host and user scope. Prefer the host-native plugin manager for Claude Code, Cursor, Codex, or Antigravity. Use `scripts/install_skills.py` from a canonical source checkout only when the user selects an explicit compatible skills directory (and `scripts/update_skills.py` for updating an existing portable skills copy).
 
 Read the [agent install contract](https://github.com/goiltpatpat/patpat/blob/main/AGENTS.md) and [host installation guide](https://github.com/goiltpatpat/patpat/blob/main/docs/guide/installing.md). Select one route. Do not combine native and copied installations in the same host scope.
 
-The published source is `https://github.com/goiltpatpat/patpat`. The Codex plugin id is `patpat@patpat`.
+The published source is `https://github.com/goiltpatpat/patpat`. The plugin id is `patpat@patpat`.
 
-Preview copy-based portable installation with `--dry-run`. Refuse guessed home directories and silent user-level installation. Native plugin managers own their installed state. The portable installer currently supports new installs only and refuses overwrite; never use or describe it as an updater or uninstaller.
+Preview copy-based portable installation with `--dry-run`. Refuse guessed home directories and silent user-level installation. Native plugin managers own their installed state. `scripts/install_skills.py` supports new installs only and refuses overwrite; use `scripts/update_skills.py` to update an existing portable copy.
 
-In a canonical source checkout, stage a working tree that contains Memory Bank or other ignored files with `scripts/stage_plugin.py` before native Codex or Antigravity install. A clean clone of the published repository may be installed directly. Never add or install a dirty checkout.
+In a canonical source checkout, stage a working tree that contains Memory Bank or other ignored files with `scripts/stage_plugin.py` before native Claude Code, Codex, or Antigravity install. A clean clone of the published repository may be installed directly. Never add or install a dirty checkout.
 
 For hosts that implement Agent Plugins 1.0, create a separate portable package with `scripts/stage_agent_plugin.py` from the canonical source checkout. The generated package contains the portable root manifest, license, and a projection of the canonical skill tree; it does not include host adapters or lifecycle hooks. The projection removes Codex-only invocation metadata and adds an advisory explicit-request note for manual-only skills; Agent Skills 1.0 does not define a portable host-enforced invocation gate; treat the note as advisory and use the native adapter when invocation policy must be enforced. Its root `plugin.json` follows that standard and is not an Antigravity package; keep the source tree for Antigravity installs.
+
+For Claude Code, prefer `claude plugin marketplace add goiltpatpat/patpat` then `claude plugin install patpat@patpat` (or stage a dirty tree with `scripts/stage_plugin.py` first, marketplace-add that path, and install `patpat@patpat`). Start a fresh session before testing `/patpat:patpat`.
 
 For Codex, require the repository [marketplace manifest](https://github.com/goiltpatpat/patpat/blob/main/.agents/plugins/marketplace.json) and [Codex plugin manifest](https://github.com/goiltpatpat/patpat/blob/main/.codex-plugin/plugin.json). Prefer `codex plugin marketplace add goiltpatpat/patpat` then `codex plugin add patpat@patpat`. For a dirty local tree, stage it with `scripts/stage_plugin.py` and add that distribution instead. Inspect `codex plugin list --json`, then start a new task before testing `$patpat-loop` discovery.
 
