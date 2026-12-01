@@ -16,7 +16,7 @@ Read boundary discipline, idempotent effects, and preserve safety. Apply the [au
 
 Require a concrete provider, immutable trigger identity, trusted coordinator, exact allowed writes, secret source outside the repository, idempotency key, dedupe behavior, immediate preflight, bounded retries and cost, safe test surface, verifier, and kill switch. Require compensation when reversal is possible; otherwise name the irreversible boundary and fail before it when state or authority is uncertain. Fail closed when any write-critical field is missing: return a configuration checklist and do not produce runnable or enabled automation.
 
-Keep external writes under one coordinator. Give workers no credentials, write tools, or posting instructions. Default generated automation to disabled and test it against a sandbox or dry-run surface.
+Keep external writes under one coordinator using a **Safe Outputs** split: run reasoning/analysis read-only (no write tokens or posting tools), emit a structured staged mutation intent, validate it against declarative caps (`max` outputs, `title-prefix`, `expires` TTL, `skip-if-match` deduplication, and secret/injection scan), and execute writes only in an isolated scoped step. Default generated automation to disabled and test it against a sandbox or dry-run surface.
 
 Enabling, scheduling, posting, filing, publishing, or deployment requires explicit authority immediately before the action. A provider-triggered issue loop may open only a draft pull request by default. Ready-PR delivery requires separate fresh interactive delivery intent (not activation alone).
 

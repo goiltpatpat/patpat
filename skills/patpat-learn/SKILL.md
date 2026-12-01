@@ -14,7 +14,7 @@ When invoked directly, read the [operating protocol](../patpat-loop/references/o
 
 Read encode lessons, repository truth, and apply the [learning playbook](../patpat-loop/playbooks/learning.md).
 
-Use evidence from the active task: user corrections, failed verification, repeated retries, review findings, or verifier defects. Separate one-off facts from recurring failure modes. Encode only the latter.
+Use evidence from the active task: user corrections, failed verification, repeated retries, review findings, or verifier defects. Separate one-off facts from recurring failure modes (match/hash recurring CI or test failure signatures across runs like a **CI Doctor** to detect repeats reliably). Encode only recurring failure modes.
 
 ## 7-category environment audit and context-pressure asymmetry
 

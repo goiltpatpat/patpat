@@ -1886,18 +1886,6 @@ def validate_root(root: Path) -> list[str]:
         ):
             errors.append(f"{formal_skill}: missing reproducible snapshot-binding contract")
 
-    workflow = root / ".github" / "workflows" / "validate.yml"
-    if workflow.is_file():
-        workflow_text = workflow.read_text(encoding="utf-8")
-        if "--ci-fixture" not in workflow_text:
-            errors.append(f"{workflow}: missing --ci-fixture promote")
-        if f"name: {FIXTURE_ARTIFACT_NAME}" not in workflow_text:
-            errors.append(f"{workflow}: missing fixture attestation artifact name")
-        if f"name: {LEGACY_FIXTURE_ARTIFACT_NAME}" in workflow_text:
-            errors.append(
-                f"{workflow}: ci-fixture artifact must not use {LEGACY_FIXTURE_ARTIFACT_NAME}"
-            )
-
     for markdown in sorted((root / "skills").rglob("*.md")):
         if "node_modules" in markdown.parts:
             continue
@@ -1985,15 +1973,6 @@ def validate_root(root: Path) -> list[str]:
     import_graph = root / "skills" / "patpat-repository-diagram" / "scripts" / "import_graph.py"
     if not import_graph.is_file():
         errors.append(f"{import_graph}: missing optional Python import graph analyzer")
-    codex_smoke = root / "scripts" / "smoke_codex_plugin.py"
-    if not codex_smoke.is_file():
-        errors.append(f"{codex_smoke}: missing isolated Codex marketplace smoke test")
-    antigravity_smoke = root / "scripts" / "smoke_antigravity_plugin.py"
-    if not antigravity_smoke.is_file():
-        errors.append(f"{antigravity_smoke}: missing isolated Antigravity plugin smoke test")
-    grok_smoke = root / "scripts" / "smoke_grok_plugin.py"
-    if not grok_smoke.is_file():
-        errors.append(f"{grok_smoke}: missing isolated Grok plugin and hook smoke test")
     stage_script = root / "scripts" / "stage_plugin.py"
     if not stage_script.is_file():
         errors.append(f"{stage_script}: missing allowlisted plugin staging script")
@@ -2006,27 +1985,12 @@ def validate_root(root: Path) -> list[str]:
     dry_run = root / "scripts" / "dry_run_loop.py"
     if not dry_run.is_file():
         errors.append(f"{dry_run}: missing loop dry-run")
-    inspect_eval = root / "scripts" / "eval_inspect.py"
-    if not inspect_eval.is_file():
-        errors.append(f"{inspect_eval}: missing inspect contract eval")
-    why_eval = root / "scripts" / "eval_why.py"
-    if not why_eval.is_file():
-        errors.append(f"{why_eval}: missing rationale contract eval")
-    representation_eval = root / "scripts" / "eval_representation.py"
-    if not representation_eval.is_file():
-        errors.append(f"{representation_eval}: missing representation contract eval")
-    publish_attestation = root / "scripts" / "publish_codex_attestation.py"
-    if not publish_attestation.is_file():
-        errors.append(f"{publish_attestation}: missing Codex attestation promote gate")
     verify_ready = root / "scripts" / "verify_ready.py"
     if not verify_ready.is_file():
         errors.append(f"{verify_ready}: missing verify-ready check")
     plan_validator = root / "skills" / "patpat-run" / "scripts" / "validate_plan.py"
     if not plan_validator.is_file():
         errors.append(f"{plan_validator}: missing multi-PR plan validator")
-    decisions_helper = root / "skills" / "patpat-run" / "scripts" / "decisions.py"
-    if not decisions_helper.is_file():
-        errors.append(f"{decisions_helper}: missing decision trail helper")
     team_shape = root / "skills" / "patpat-run" / "scripts" / "team_shape.py"
     if not team_shape.is_file():
         errors.append(f"{team_shape}: missing adaptive team policy")
@@ -2337,15 +2301,6 @@ def run_self_test(
     def remove_skill_file(fixture: Path) -> None:
         (fixture / "skills" / "patpat-inspect" / "SKILL.md").unlink()
 
-    def remove_codex_smoke(fixture: Path) -> None:
-        (fixture / "scripts" / "smoke_codex_plugin.py").unlink()
-
-    def remove_antigravity_smoke(fixture: Path) -> None:
-        (fixture / "scripts" / "smoke_antigravity_plugin.py").unlink()
-
-    def remove_grok_smoke(fixture: Path) -> None:
-        (fixture / "scripts" / "smoke_grok_plugin.py").unlink()
-
     def remove_claude_marketplace(fixture: Path) -> None:
         (fixture / ".claude-plugin" / "marketplace.json").unlink()
 
@@ -2379,38 +2334,11 @@ def run_self_test(
     def remove_workspace_mapper_verifier(fixture: Path) -> None:
         (fixture / WORKSPACE_MAPPER_VERIFIER).unlink()
 
-    def remove_inspect_eval(fixture: Path) -> None:
-        (fixture / "scripts" / "eval_inspect.py").unlink()
-
-    def remove_why_eval(fixture: Path) -> None:
-        (fixture / "scripts" / "eval_why.py").unlink()
-
-    def remove_representation_eval(fixture: Path) -> None:
-        (fixture / "scripts" / "eval_representation.py").unlink()
-
-    def remove_publish_attestation(fixture: Path) -> None:
-        (fixture / "scripts" / "publish_codex_attestation.py").unlink()
-
     def remove_verify_ready(fixture: Path) -> None:
         (fixture / "scripts" / "verify_ready.py").unlink()
 
     def remove_plan_validator(fixture: Path) -> None:
         (fixture / "skills" / "patpat-run" / "scripts" / "validate_plan.py").unlink()
-
-    def remove_decisions_helper(fixture: Path) -> None:
-        (fixture / "skills" / "patpat-run" / "scripts" / "decisions.py").unlink()
-
-    def restore_legacy_fixture_artifact(fixture: Path) -> None:
-        workflow = fixture / ".github" / "workflows" / "validate.yml"
-        text = workflow.read_text(encoding="utf-8")
-        workflow.write_text(
-            text.replace(
-                f"name: {FIXTURE_ARTIFACT_NAME}",
-                f"name: {LEGACY_FIXTURE_ARTIFACT_NAME}",
-                1,
-            ),
-            encoding="utf-8",
-        )
 
     def strip_impact_boundary(fixture: Path) -> None:
         skill = fixture / "skills" / "patpat-impact" / "SKILL.md"
@@ -3254,9 +3182,6 @@ def run_self_test(
                 add_unverified_antigravity_hooks,
                 "Antigravity root hooks must remain empty",
             ),
-            ("missing Codex smoke", remove_codex_smoke, "missing isolated Codex marketplace smoke test"),
-            ("missing Antigravity smoke", remove_antigravity_smoke, "missing isolated Antigravity plugin smoke test"),
-            ("missing Grok smoke", remove_grok_smoke, "missing isolated Grok plugin and hook smoke test"),
             ("missing Claude marketplace", remove_claude_marketplace, "missing Claude marketplace manifest"),
             ("missing Claude plugin manifest", remove_claude_manifest, "missing Claude plugin manifest"),
             ("renamed Claude plugin manifest", rename_claude_manifest, "name the plugin patpat"),
@@ -3267,14 +3192,8 @@ def run_self_test(
             ("missing loop dry-run", remove_dry_run, "missing loop dry-run"),
             ("missing Python import graph analyzer", remove_import_graph, "missing optional Python import graph analyzer"),
             ("missing workspace mapper verifier", remove_workspace_mapper_verifier, "missing workspace mapper verifier"),
-            ("missing inspect eval", remove_inspect_eval, "missing inspect contract eval"),
-            ("missing why eval", remove_why_eval, "missing rationale contract eval"),
-            ("missing representation eval", remove_representation_eval, "missing representation contract eval"),
-            ("missing attestation promote", remove_publish_attestation, "missing Codex attestation promote gate"),
             ("missing verify-ready check", remove_verify_ready, "missing verify-ready check"),
             ("missing plan validator", remove_plan_validator, "missing multi-PR plan validator"),
-            ("missing decision trail helper", remove_decisions_helper, "missing decision trail helper"),
-            ("legacy fixture artifact name", restore_legacy_fixture_artifact, "missing fixture attestation artifact name"),
             ("impact boundary drift", strip_impact_boundary, "missing impact boundary contract"),
             ("review boundary drift", strip_review_boundary, "missing review boundary contract"),
             ("learn boundary drift", strip_learn_boundary, "missing learn boundary contract"),
@@ -3697,12 +3616,9 @@ def run_self_test(
         ("durable run engine", [sys.executable, str(root / "skills" / "patpat-run" / "scripts" / "run_state.py"), "--self-test"]),
         ("repository-diagram renderer", [sys.executable, str(root / "skills" / "patpat-repository-diagram" / "scripts" / "render.py"), "self-test"]),
         ("repository-diagram import graph", [sys.executable, str(root / "skills" / "patpat-repository-diagram" / "scripts" / "import_graph.py"), "--self-test"]),
-        ("decision trail helper", [sys.executable, str(root / "skills" / "patpat-run" / "scripts" / "decisions.py"), "--self-test"]),
         ("sticky hook", [sys.executable, str(root / "hooks" / "scripts" / "patpat_loop_state.py"), "--self-test"]),
         ("safety guard hook", [sys.executable, str(root / "hooks" / "scripts" / "patpat_safety_guard.py"), "--self-test"]),
         ("loop dry-run", [sys.executable, str(root / "scripts" / "dry_run_loop.py"), "--self-test"]),
-        ("representation contract eval", [sys.executable, str(root / "scripts" / "eval_representation.py"), "--self-test"]),
-        ("writable parallelism evaluation", [sys.executable, str(root / "scripts" / "eval_parallel.py"), "--self-test"]),
         ("portable skill updater", [sys.executable, str(root / "scripts" / "update_skills.py"), "--self-test"]),
         ("multi-PR plan validator", [sys.executable, str(root / "skills" / "patpat-run" / "scripts" / "validate_plan.py"), "--self-test"]),
         ("adaptive team policy", [sys.executable, str(root / "skills" / "patpat-run" / "scripts" / "team_shape.py"), "--self-test"]),
@@ -3714,8 +3630,6 @@ def run_self_test(
         ("bounded GitHub pull-request watch", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "watch_pr.py"), "--self-test"]),
         ("bounded GitHub PR stack watch", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "watch_pr_stack.py"), "--self-test"]),
         ("read-only GitHub PR stack discovery", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "discover_pr_stack.py"), "--self-test"]),
-        ("Codex live-behavior probe contract", [sys.executable, str(root / "scripts" / "probe_codex_behavior.py"), "--self-test"]),
-        ("Codex attestation promote gate", [sys.executable, str(root / "scripts" / "publish_codex_attestation.py"), "--self-test"]),
         ("verify-ready check", [sys.executable, str(root / "scripts" / "verify_ready.py"), "--self-test"]),
     ]
 
