@@ -53,6 +53,15 @@ Observation schema v5 binds the expected base branch, includes the aggregate pro
 
 A null GitHub review decision remains review-required unless the same response proves no approval requirement through the exact base ref's classic protection and complete [active repository/organization rules](https://docs.github.com/en/graphql/reference/git#ref), with `mergeStateStatus=CLEAN`. The observer retains that policy in `observation.review_policy`; it is provider-derived observation data, not a signed attestation. Approval counts, code-owner or last-push approval, and required reviewer lists prevent the exemption. Uninterpreted rule types remain conservative; the exemption currently recognizes pull-request, required-status-check, deletion, and non-fast-forward rules only. Explicit provider review restrictions and `--require-review` still win. This does not replace Patpat's independent local review or grant merge authority.
 
+## Mechanical pre-ship gates
+
+Before pushing or opening a pull request, Patpat backs prose review with deterministic scripts:
+
+- **Floor Guard v2 (`skills/patpat-unslop/scripts/unslop_ast_check.py`)**: statically flags empty `catch` blocks, silent fallbacks, and assertion weakening on the candidate diff.
+- **Exact-head review receipt (`skills/patpat-review/scripts/verify_review.py`)**: verifies the review receipt is bound to the exact current `HEAD` SHA (and supports `--require-isolated-axes` for two-axis review telemetry).
+- **CI/CD workflow audit (`skills/patpat-ship/scripts/verify_cicd.py`)**: statically checks GitHub Actions workflows for least-privilege permissions, OIDC guards, non-weakened gates, and `untrusted-input-interpolation` (blocking raw `${{ github.event.* }}` interpolation inside `run:` steps).
+- **No-Rebuild CI Doctor**: when remote CI fails, pull and diagnose the failed job logs directly rather than trying to rebuild complex remote environments from scratch, and fix the CI diagnosis ahead of non-blocking review comments.
+
 ## Keep merge authority separate
 
 Opening a pull request is the default delivery boundary. `Finish`, `keep going`, `overnight`, or a PR readiness handoff do not authorize merge. Only explicit `land` or `merge` language permits Patpat to merge a reviewed pull request that passes the repository's provider gate. The gate follows each repository's policy; a repository verified to have no provider CI needs exact-head proof, disclosed before the merge. Production deployment and package publication remain separate approval gates.
