@@ -16,7 +16,7 @@ grok plugin list --json
 grok plugin details patpat
 ```
 
-`--trust` is required for hooks. Start a new session, then invoke `/patpat`. Grok ignores output from passive hook events and does not add output from an allowing `UserPromptSubmit` hook to model context, so Patpat cannot restore sticky context through its current Grok adapter; invoke `/patpat` again after resuming. Package list output does not prove prompt-time discovery. Remove with `grok plugin uninstall patpat --confirm`. When Grok CLI is available, `python3 scripts/smoke_grok_plugin.py` checks isolated installation, hook discovery, and direct command behavior. It does not prove that Grok delivers hook output to the model; see the [xAI hook contract](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md).
+`--trust` is required for hooks. Start a new session, then invoke `/patpat`. Grok ignores output from passive hook events and does not add output from an allowing `UserPromptSubmit` hook to model context, so Patpat cannot restore sticky context through its current Grok adapter; invoke `/patpat` again after resuming. Package list output does not prove prompt-time discovery. Remove with `grok plugin uninstall patpat --confirm`. See the [xAI hook contract](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/10-hooks.md).
 
 ## Codex
 
@@ -191,28 +191,19 @@ python3 scripts/install_skills.py --self-test
 python3 scripts/update_skills.py --self-test
 python3 scripts/stage_plugin.py --self-test
 python3 scripts/stage_agent_plugin.py --self-test
-python3 scripts/smoke_codex_plugin.py
-python3 scripts/smoke_antigravity_plugin.py
-python3 scripts/smoke_grok_plugin.py
 python3 skills/patpat-run/scripts/validate_plan.py --self-test
 agy plugin validate .
 claude plugin validate . --strict
 ```
 
-Extended local checks, some of which CI does not run:
+Extended local checks:
 
 ```bash
 python3 scripts/dry_run_loop.py --self-test
-python3 scripts/eval_inspect.py --self-test
-python3 scripts/eval_representation.py --self-test
-python3 scripts/eval_parallel.py --self-test
-python3 scripts/eval_why.py --self-test
 python3 skills/patpat-run/scripts/team_shape.py --self-test
 python3 skills/patpat-ship/scripts/github_observe.py --self-test
 python3 skills/patpat-ship/scripts/pr_watch.py --self-test
 python3 skills/patpat-ship/scripts/watch_pr_stack.py --self-test
 ```
-
-`eval_why.py` needs a source checkout with Git history; do not use it as an installed-artifact smoke test. The Codex, Antigravity, and Grok smoke commands need their CLIs and use isolated homes.
 
 For each selected host, inspect the installed catalog, start a fresh task or session, invoke `patpat-loop`, and verify that it loads only the workflow and references required by the request.

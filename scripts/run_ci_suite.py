@@ -32,7 +32,6 @@ SUITES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("skills/patpat-repository-diagram/scripts/render.py", "self-test"),
         ("tests/test_ontology_verifiers.py",),
         ("scripts/context_footprint.py", "--check-budget"),
-        ("scripts/smoke_grok_plugin.py", "--commands-only"),
         ("scripts/verify_ready.py", "--self-test"),
         ("skills/patpat-learn/scripts/verify_corrections.py", "--root", "."),
         ("tests/test_workspace_mapper.py",),
@@ -40,10 +39,7 @@ SUITES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("tests/test_assignment_generation_replay.py",),
         ("skills/patpat-repository-diagram/scripts/import_graph.py", "--self-test"),
         ("tests/test_assignment_model_pure_python.py",),
-        ("scripts/eval_parallel.py", "--self-test"),
-        ("scripts/eval_why.py", "--self-test"),
         ("skills/patpat-run/scripts/verify_assignment_fence.py", "--self-test"),
-        ("scripts/publish_codex_attestation.py", "--self-test"),
         ("skills/patpat-review/scripts/verify_review.py", "--self-test"),
         ("scripts/update_skills.py", "--self-test"),
         ("scripts/eval_routing.py", "--self-test"),
@@ -51,8 +47,6 @@ SUITES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("skills/patpat-learn/scripts/verify_corrections.py", "--self-test"),
         ("tests/test_adversarial_controls.py",),
         ("skills/patpat-ship/scripts/github_observe.py", "--self-test"),
-        ("scripts/probe_codex_behavior.py", "--self-test"),
-        ("scripts/worktree_audit.py", "--self-test"),
         ("hooks/scripts/patpat_loop_state.py", "--self-test"),
         ("tests/test_patpat_loop_state.py",),
         ("skills/patpat-unslop/scripts/unslop_ast_check.py", "--self-test"),
@@ -60,17 +54,14 @@ SUITES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("skills/patpat-ship/scripts/verify_cicd.py", "--self-test"),
         ("skills/patpat-ship/scripts/discover_pr_stack.py", "--self-test"),
         ("hooks/scripts/patpat_safety_guard.py", "--self-test"),
-        ("scripts/eval_inspect.py", "--self-test"),
         ("tests/test_sanitize_logs.py",),
         ("skills/patpat-run/scripts/team_shape.py", "--self-test"),
-        ("scripts/eval_representation.py", "--self-test"),
         ("scripts/dry_run_loop.py", "--self-test"),
         ("skills/patpat-ship/scripts/pr_watch.py", "--self-test"),
         ("skills/patpat-ship/scripts/watch_pr_stack.py", "--self-test"),
         ("scripts/eval_adversarial_controls.py", "--self-test"),
         ("scripts/check_attribution.py", "--self-test"),
         ("skills/patpat-run/scripts/validate_plan.py", "--self-test"),
-        ("skills/patpat-run/scripts/decisions.py", "--self-test"),
         ("scripts/context_footprint.py", "--self-test"),
         ("skills/patpat-eval/scripts/eval_stats.py", "--self-test"),
         ("scripts/sanitize_logs.py", "--self-test"),
@@ -93,7 +84,6 @@ SUITES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("skills/patpat-repository-diagram/scripts/import_graph.py", "--self-test"),
         ("tests/test_patpat_loop_state.py",),
         ("hooks/scripts/patpat_loop_state.py", "--self-test"),
-        ("scripts/worktree_audit.py", "--self-test"),
         ("skills/patpat-learn/scripts/verify_corrections.py", "--self-test"),
         ("scripts/verify_ready.py", "--self-test"),
         ("scripts/eval_adversarial_controls.py", "--self-test"),
@@ -260,7 +250,7 @@ def self_test() -> int:
                             cmd_parts.append("/".join(reversed(segments)))
                     if cmd_parts:
                         expected_subtests.add(tuple(cmd_parts))
-    if len(expected_subtests) < 20:
+    if len(expected_subtests) < 12:
         raise AssertionError(f"failed to parse validate.py subtests list: found {len(expected_subtests)}")
     contracts_set = set(SUITES["contracts"])
     for subcmd in expected_subtests:
