@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const corpus = path.join(here, "lean-corpus");
 const entryTs = path.join(here, "../statechart.ts");
 const launcher = path.join(here, "../statechart");
-const read = (file: string) => fs.readFileSync(file, "utf8");
+const read = (file: string) => fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 
 function runCli(input: {
   args: string[];

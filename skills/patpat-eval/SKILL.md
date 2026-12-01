@@ -24,7 +24,7 @@ Define the target behavior and rubric before running a trial. For routing claims
 
 When routing is part of the target claim, score routing as behavior. Report test-method feasibility separately; feasibility alone is never a behavioral `PASS`.
 
-Judge produced artifacts, commands, observations, scope control, and cleanup. Do not treat an agent's explanation or confidence as evidence. Record environmental limits and keep comparisons sequential unless isolation and integration proof have earned parallel execution.
+Judge produced artifacts, commands, observations, scope control, and cleanup. Evaluate **Outside-In** (final outcome) then **Inside-Out** (tool trajectory) to catch **quiet failures**—plausible final answers that skipped a required verification step or violated a constraint—using explicit trajectory match types (`EXACT` for destructive/delivery gates, `IN_ORDER` for sequenced plan->edit->verify flows, `ANY_ORDER` for independent read-only gathering). Do not treat an agent's explanation or confidence as evidence. Record environmental limits and keep comparisons sequential unless isolation and integration proof have earned parallel execution.
 
 At least one frozen rubric criterion must use the behavioral oracle defined in [proof over proxy](../patpat-loop/principles/proof-over-proxy.md): an observable result or material effect through the interface the user or host uses. Reject a trial whose passing evidence only shows that a helper was called, a value is present, a constant or prompt is unchanged, or no exception was raised.
 
