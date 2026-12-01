@@ -31,7 +31,7 @@ Bind evidence to the exact candidate revision or reproducible working-tree snaps
 
 Lead every review summary with a **Merge-Danger Callout** (`Door: one-way | two-way` and `Blast Radius`) so human reviewers triage by merge danger before reading line-by-line. When the main issue is a change in shape, prefer a diff-shaped or tree explanation from [earned representation](../patpat-loop/references/earned-representation.md) over long prose. Report findings first, ordered by `blocker`, `high`, `medium`, then `low`. Tie every finding to a file, symbol, behavior, or receipt and explain the concrete impact. Exclude speculative style preferences; when blocker or high functional/safety defects exist, hyperfocus on them and drop low-value nitpicks, and on clean minimal diffs return a crisp verdict instead of padding commentary. For each accepted issue, recommend the smallest safe correction and required re-verification.
 
-State `no findings` only after checking correctness, solution integrity, regressions, contracts, safety, performance implications, side effects, generated noise, and evidence mismatch. Review does not replace verification and never authorizes merge or delivery.
+State `no findings` only after checking correctness, solution integrity, regressions, contracts, safety, performance implications, side effects, generated noise, and evidence mismatch. Review does not replace verification and never authorizes merge or delivery. When multi-axis review surfaces blocking defects, converge fixes and re-verify before handing off as ready for human review; if PRs repeatedly require forensic human rescue, treat it as a process defect and route the structural fix to `patpat-learn`.
 
 ## Mutation boundary
 

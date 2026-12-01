@@ -54,6 +54,15 @@ PUBLISH_CMD_RE = re.compile(
 )
 
 SHELL_BYPASS_RE = re.compile(r"(?:\|\|\s*(?:true|:)\b|;\s*true\b)")
+UNTRUSTED_EVENT_INTERP_RE = re.compile(
+    r"\$\{\{\s*github\.(?:"
+    r"head_ref|"
+    r"event\.(?:issue|pull_request|discussion)\.(?:title|body)|"
+    r"event\.(?:comment|review)\.body|"
+    r"event\.head_commit\.message"
+    r")\s*\}\}",
+    re.IGNORECASE,
+)
 USES_VERSION_RE = re.compile(r"^([^@\s]+)@v(\d+)(?:\.\d+)*$", re.IGNORECASE)
 RELEASE_NAME_RE = re.compile(r"(?:release|deploy|publish)", re.IGNORECASE)
 BLOCK_SCALAR_RE = re.compile(r"^[|>][+-]?\d*$")
@@ -610,6 +619,16 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                             f"command in job `{job['id']}` swallows failures with `|| true` / `|| :` / `; true`",
                         )
                     )
+                if UNTRUSTED_EVENT_INTERP_RE.search(effective_cmd):
+                    findings.append(
+                        Finding(
+                            rel_path,
+                            run_line,
+                            "untrusted-input-interpolation",
+                            "error",
+                            f"command in job `{job['id']}` interpolates untrusted GitHub event text directly into `run:`; bind via `env:` instead to prevent shell/prompt injection",
+                        )
+                    )
                 if PUBLISH_CMD_RE.search(effective_cmd):
                     if (
                         not job["has_environment"]
@@ -965,7 +984,63 @@ jobs:
         rules = {f["rule"] for f in res["findings"]}
         assert "unguarded-publish" in rules, f"expected unguarded-publish, got: {rules}"
 
-    print("verify_cicd.py self-test: PASS (8 scenarios verified)")
+    # 9. Untrusted GitHub event text interpolated directly into `run:` fails (injection hazard)
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _write_workflow(
+            root,
+            "agent-triage.yml",
+            """name: Agent Triage
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+concurrency:
+  group: triage-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ github.event.issue.body }}"
+""",
+        )
+        res = audit_repository(root)
+        assert not res["ok"], "expected raw untrusted event interpolation in run: to fail"
+        rules = {f["rule"] for f in res["findings"]}
+        assert "untrusted-input-interpolation" in rules, f"expected untrusted-input-interpolation, got: {rules}"
+
+    # 10. Untrusted event text bound safely via `env:` passes
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _write_workflow(
+            root,
+            "agent-triage-safe.yml",
+            """name: Agent Triage Safe
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+concurrency:
+  group: triage-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: printf '%s\\n' "$ISSUE_BODY"
+""",
+        )
+        res = audit_repository(root)
+        assert res["ok"], f"expected env-bound untrusted input workflow to pass, got: {res['findings']}"
+
+    print("verify_cicd.py self-test: PASS (10 scenarios verified)")
     return 0
 
 
