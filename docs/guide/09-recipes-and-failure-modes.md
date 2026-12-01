@@ -38,6 +38,24 @@ Use natural goals with observable outcomes. These prompts are starting points, n
 /patpat keep this PR moving until required checks pass and review findings are resolved. Hand it back at merge-ready without merging.
 ```
 
+## Harden CI/CD and fail-closed automation
+
+```text
+/patpat audit .github/workflows with verify_cicd.py for permissions, OIDC guards, and untrusted-input injection, then scaffold a disabled-by-default triage automation spec verified with verify_automation.py.
+```
+
+## Check state invariants or Lean 4 proof gaps
+
+```text
+/patpat model the checkout retry statechart in TLA+/TLC (or audit our Lean 4 theorem) and show any unreachable state, race condition, or unproven gap as a diagram.
+```
+
+## Run overnight continuous delivery safely
+
+```text
+/patpat work through the planned slices overnight with patpat-run checkpoints, flush receipts before compaction, open a verified PR, and stop at merge-ready without merging.
+```
+
 ## Common failure modes
 
 - **Listing a ceremony instead of a goal.** A prescribed chain of skills can force the wrong order. State the outcome, constraints, and proof surface.

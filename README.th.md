@@ -32,7 +32,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | แกนกลางของวิจารณญาณ ความปลอดภัย กฎเกณฑ์เกี่ยวกับ Git และหลักฐานเชิงประจักษ์ที่ทุกเส้นทางต้องปฏิบัติตาม |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | แนวทางการตัดสินใจสำหรับสถานการณ์เฉพาะ: การแก้บั๊ก, การทำ migration, การส่งมอบ PR, ปัญหาประสิทธิภาพถดถอย, การรับช่วงต่องานในเซสชัน |
 | [Skills](#เลือก-skill-ที่เหมาะสม) | จุดเริ่มต้นการทำงานที่โฟกัส 29 รูปแบบ ตั้งแต่การอ่านวิเคราะห์อย่างเดียว ไปจนถึงการตรวจ statechart และการส่งมอบงาน |
-| Evidence | เครื่องมือแบบ Deterministic ที่ Agent เชื่อถือได้มากกว่าข้อสรุปของตัวเอง: เครื่องจักรสถานะสำหรับงานยาว (durable-run state machine), ตัวตรวจสอบ plan และ program, การทำ assignment fencing, การตรวจสอบโมเดลด้วย TLA+/TLC, รายงานที่ผูกกับใบเสร็จผลการรันจริง (receipts) |
+| Evidence | เครื่องมือแบบ Deterministic ที่ Agent เชื่อถือได้มากกว่าข้อสรุปของตัวเอง: เครื่องจักรสถานะสำหรับงานยาว (durable-run state machine), ตัวตรวจแผน/CI/Automation (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 ระดับ AST (`unslop_ast_check.py`), assignment fencing, การพิสูจน์ด้วย TLA+/TLC และ Lean 4, และรายงานที่ผูกใบเสร็จกับ exact head |
 | Host adapters | ส่วนเชื่อมต่อแบบบางสำหรับแต่ละโฮสต์ ไม่มีการกำหนดพฤติกรรมใหม่หรือให้สิทธิ์อำนาจเพิ่มเติมโดยพลการ |
 
 แต่ละเลเยอร์สามารถจำกัดขอบเขตของเลเยอร์ก่อนหน้าได้ แต่ไม่มีเลเยอร์ใดที่สามารถลดทอนความเข้มงวดของเกตความปลอดภัยลงได้
@@ -78,7 +78,7 @@ Agent ทั่วไป:  "แก้ให้แล้วครับ! เท�
 | --- | --- | --- |
 | **คนทั่วไปและงานที่ไม่ใช่โค้ด** (เอกสาร, วิจัย, วิเคราะห์, วางแผน) | `/patpat` (หรือ `$patpat`) + ระบุผลลัพธ์ที่ต้องการ + `plan first` | กรอบคิดเป็นระบบ แยกชัดระหว่างข้อเท็จจริงกับข้อสมมุติฐาน (`confirmed` / `inferred` / `unknown`) โดยไม่มีพิธีการของ Git ผ่าน [แนวทางสำหรับงานทั่วไป](skills/patpat-loop/references/general-task-judgment.md) |
 | **นักพัฒนาและวิศวกรประจำวัน** (แก้บั๊ก, สร้างฟีเจอร์, รีแฟกเตอร์, งาน UI/API) | ใช้ `patpat-inspect` สำหรับคำถามแบบอ่านอย่างเดียว; ใช้ `/patpat` + ระบุพื้นผิวพิสูจน์ + `local only` เมื่อต้องแก้โค้ด | พิสูจน์สาเหตุที่แท้จริงก่อนแก้ แก้เฉพาะจุดที่จำเป็น และมีหลักฐานยืนยันบนแอปหรือชุดทดสอบจริง |
-| **วิศวกรระดับ Staff / Principal และระบบความเสี่ยงสูง** (Migration, Auth, Concurrency, งานข้ามหลายเลเยอร์) | `/patpat` + `patpat-architect` / `patpat-statechart` / `patpat-run` / `patpat-review` | ตรวจเงื่อนไขสถานะด้วย TLA+/TLC, บันทึก checkpoint ลง Git สำหรับงานยาว, รีวิวอิสระแบบอ่านอย่างเดียว และคุม blast radius อย่างรัดกุม |
+| **วิศวกรระดับ Staff / Principal และระบบความเสี่ยงสูง** (Migration, Auth, Concurrency, งานข้ามหลายเลเยอร์) | `/patpat` + `patpat-architect` / `patpat-statechart` / `patpat-run` / `patpat-review` | ตรวจเงื่อนไขสถานะด้วย TLA+/TLC และ Lean 4, เกราะ Floor Guard v2 + ตัวตรวจ CI/Automation, บันทึก checkpoint ลง Git สำหรับงานยาว, รีวิวอิสระ 2 แกน และคุม blast radius อย่างรัดกุม |
 
 ### 5 แนวปฏิบัติที่ใช้ได้ผลทันที
 
@@ -114,7 +114,7 @@ Swarm ที่ไม่มีกรอบควบคุมก็เหมื�
 | `/plan` + `/patpat` | เคลียร์โจทย์ที่ยังกำกวม โครงสร้างข้อมูล และข้อแลกเปลี่ยนให้จบก่อนเริ่มแก้โค้ดแม้แต่บรรทัดเดียว |
 | `/browser` + `/patpat` | บังคับใช้หลัก **Proof over Proxy**: ตรวจพิกเซลจริง, layout, contrast และการใช้งานจริงบนเบราว์เซอร์แทนการเชื่อแค่ unit test หรือ build log |
 | `/goal` + `/patpat` | ขับเคลื่อนงานยาวหรืองานข้ามคืนหลายเฟส (`patpat-run`) ที่มี checkpoint และหยุดในสถานะพร้อม merge |
-| `/compact` + `/patpat` | รักษา context window ให้สะอาดในเซสชันยาวๆ และเรียก `/patpat` ซ้ำหลัง compact หรือเริ่มเซสชันใหม่ได้ทันที |
+| `/compact` + `/patpat` | รักษา context window ให้สะอาดในเซสชันยาวๆ; `patpat-run` จะ flush สถานะและใบเสร็จหลักฐานลงดิสก์ก่อน compact เพื่อให้หลักฐานไม่หายเมื่อย่อบริบทหรือเริ่มเซสชันใหม่ |
 
 ### เคล็ดลับการใช้งานบน Antigravity
 
@@ -160,7 +160,7 @@ REVIEW -> LEARN? -> เสนอและรอการอนุมัติ ->
 | พิสูจน์ข้ออ้างอิงบนแอปพลิเคชันหรือ artifact จริง | [`patpat-verify`](skills/patpat-verify/SKILL.md) |
 | รับการรีวิวโค้ดอย่างเป็นอิสระและตั้งคำถามเชิงท้าทาย | [`patpat-review`](skills/patpat-review/SKILL.md) |
 | วาดแผนภาพสถาปัตยกรรม, workflow หรือวงจรชีวิตระบบ (lifecycle) | [`patpat-repository-diagram`](skills/patpat-repository-diagram/SKILL.md) |
-| ตรวจสอบว่า flow ทำงานติดขัดหรือทำลายกฎเกณฑ์หรือไม่ และแสดงบั๊กในรูปแบบเส้นทาง | [`patpat-statechart`](skills/patpat-statechart/SKILL.md) |
+| ตรวจสอบว่า flow ติดขัด/ละเมิดกฎ (TLA+/TLC) หรือตรวจสอบกราฟการพิสูจน์ Lean 4 | [`patpat-statechart`](skills/patpat-statechart/SKILL.md) |
 | ขับเคลื่อนหรือสานต่องานยาวที่แบ่งเป็นหลายเฟส | [`patpat-run`](skills/patpat-run/SKILL.md) |
 | Commit และเปิด PR หลังงานผ่านการยืนยันผลแล้ว | [`patpat-ship`](skills/patpat-ship/SKILL.md) |
 
@@ -224,10 +224,10 @@ Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภา
 | Skill | การเรียกใช้ | วัตถุประสงค์ |
 | --- | --- | --- |
 | [`patpat-repository-diagram`](skills/patpat-repository-diagram/SKILL.md) | Explicit-only | เปลี่ยนโจทย์ แผนงาน หรือโค้ดเบสให้เป็นแผนภาพ HTML/SVG แบบอินเทอร์แอคทีฟ |
-| [`patpat-statechart`](skills/patpat-statechart/SKILL.md) | Explicit-only | จำลองสถานะของ flow ตรวจกฎด้วย TLA+/TLC และแสดงกฎที่ละเมิดเป็นเส้นทาง Mermaid |
+| [`patpat-statechart`](skills/patpat-statechart/SKILL.md) | Explicit-only | จำลองสถานะด้วย TLA+/TLC หรือตรวจกราฟพิสูจน์ Lean 4 (`v4.34.1`) และแสดงจุดบกพร่องเป็นแผนภาพ Mermaid/Pele |
 | [`patpat-skill`](skills/patpat-skill/SKILL.md) | Explicit-only | สร้างหรือปรับปรุง agent skill ที่นำกลับมาใช้ซ้ำได้พร้อมการพิสูจน์พฤติกรรม |
-| [`patpat-eval`](skills/patpat-eval/SKILL.md) | Explicit-only | ประเมินการกระตุ้นและพฤติกรรมของ skill ด้วยการทดลองอิงหลักฐาน |
-| [`patpat-automation`](skills/patpat-automation/SKILL.md) | Explicit-only | ออกแบบหรือขึ้นโครงระบบอัตโนมัติแบบ fail-closed โดยยังไม่เปิดใช้งาน |
+| [`patpat-eval`](skills/patpat-eval/SKILL.md) | Explicit-only | ประเมินการกระตุ้น ผลลัพธ์ และเส้นทางเรียกเครื่องมือ (`EXACT`/`IN_ORDER`/`ANY_ORDER`) ด้วยการทดลองอิงหลักฐาน |
+| [`patpat-automation`](skills/patpat-automation/SKILL.md) | Explicit-only | ออกแบบหรือขึ้นโครงระบบอัตโนมัติแบบ fail-closed พร้อม Safe Outputs, การแยกส่วนแบบ CaMeL และ `verify_automation.py` โดยยังไม่เปิดใช้งาน |
 | [`patpat-setup`](skills/patpat-setup/SKILL.md) | Explicit-only | ตรวจสอบโฮสต์ปัจจุบัน และติดตั้ง ตรวจความถูกต้อง อัปเดต หรือลบ Patpat |
 
 </details>
@@ -312,7 +312,7 @@ Patpat ไม่เปลี่ยนความสามารถทางเ�
 | การใช้งาน | สิ่งที่จำเป็นต้องมี |
 | --- | --- |
 | Core skills, hooks, durable runs, diagrams, saved model checks และการ replay | Python 3.11 ขึ้นไป, standard library เท่านั้น |
-| Native statechart และ TLA+ model checking | Node 22.18 ถึง 22.x หรือ 23.6+ (หรือ Bun 1.1.5+, Deno 2+), Java 11+, และ TLC; โดย mise จะติดตั้ง Java และ TLC ในการรันครั้งแรก หรือกำหนดผ่าน `TLA2TOOLS` |
+| Native statechart, TLA+ model checking และกราฟพิสูจน์ Lean 4 | Node 22.18 ถึง 22.x หรือ 23.6+ (หรือ Bun 1.1.5+, Deno 2+), Java 11+, และ TLC (mise ติดตั้งให้อัตโนมัติในการรันครั้งแรก หรือกำหนด `TLA2TOOLS`); ส่วน Lean `v4.34.1` ใช้เฉพาะตอน extract `.lean` สด (การ replay ใช้แค่ Node) |
 | การเรนเดอร์ statechart จากใบเสร็จที่บันทึกไว้ | Node 22.18 ถึง 22.x หรือ 23.6+ และรัน `npm ci` ใน `skills/patpat-statechart/scripts` |
 | การส่งมอบงานและการตรวจสอบ PR | `git` และ `gh` CLI ที่ยืนยันตัวตนแล้ว |
 

@@ -27,7 +27,7 @@ The graph refuses:
 - completion without independent review;
 - endless retries after the same blocker repeats three times.
 
-Each checkpoint records enough state for a cold-start takeover to inspect the repository and continue from reality.
+Each checkpoint records enough state for a cold-start takeover to inspect the repository and continue from reality. Before any host context compaction (`/compact`) or session handoff, flush durable run state and verification receipts to disk so truncation never erases evidence. For overnight or continuous multi-phase work (for example `/goal` + `/patpat`), Patpat drives verified slices all the way to merge-ready (`CLEAN` on CI) and stops safely without merging until explicit `land` or `merge` authority is given.
 
 ## Pause without pretending to finish
 

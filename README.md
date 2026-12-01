@@ -32,7 +32,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | One spine of judgment, safety, authority, and evidence rules that every route follows. |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | Decision paths for specific situations: a defect, a migration, a PR handoff, a performance regression, a session takeover. |
 | [Skills](#choose-a-skill) | 29 focused entry points, from read-only inspection to checked statecharts and delivery. |
-| Evidence | Deterministic tools the agent can trust over its own summary: a durable-run state machine, plan and program validators, assignment fencing, TLA+/TLC model checking, receipt-bound reports. |
+| Evidence | Deterministic tools the agent can trust over its own summary: a durable-run state machine, plan/program/CI/automation validators (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 AST checks (`unslop_ast_check.py`), assignment fencing, TLA+/TLC and Lean 4 formal checks, and exact-head receipt-bound reports. |
 | Host adapters | Thin packaging for each host. They never redefine behavior or grant authority. |
 
 Each layer may narrow the one before it. No layer may weaken a safety gate.
@@ -78,7 +78,7 @@ Use it at the depth your task actually needs:
 | --- | --- | --- |
 | **Everyday & non-code tasks** (docs, research, analysis, planning) | `/patpat` (or `$patpat`) + plain outcome + `plan first` | Structured framing, source-checked claims (`confirmed` / `inferred` / `unknown`), and zero Git ceremony via [general task judgment](skills/patpat-loop/references/general-task-judgment.md). |
 | **Daily engineering** (bugs, features, refactors, UI/API work) | `patpat-inspect` for read-only questions; `/patpat` + verification surface + `local only` for edits | Root-cause proof before patching, minimal scoped diffs, and evidence on the real app or test surface. |
-| **Staff / Principal & high-risk systems** (migrations, auth, concurrency, multi-layer builds) | `/patpat` + `patpat-architect` / `patpat-statechart` / `patpat-run` / `patpat-review` | Formal invariants (TLA+/TLC), durable Git-backed checkpoints, independent read-only review, and explicit blast-radius control. |
+| **Staff / Principal & high-risk systems** (migrations, auth, concurrency, multi-layer builds) | `/patpat` + `patpat-architect` / `patpat-statechart` / `patpat-run` / `patpat-review` | Formal invariants (TLA+/TLC & Lean 4), Floor Guard v2 & CI/automation gates, durable Git-backed checkpoints, independent two-axis review, and explicit blast-radius control. |
 
 ### Five practical habits
 
@@ -114,7 +114,7 @@ Use these host-provided workflows where available in your Antigravity build:
 | `/plan` + `/patpat` | Settling ambiguous requirements, schemas, or tradeoffs before editing a single file. |
 | `/browser` + `/patpat` | Enforcing **Proof over Proxy**: checking live pixels, layout, contrast, and interactive flows in a real browser instead of relying on unit tests alone. |
 | `/goal` + `/patpat` | Long-running or overnight multi-phase work (`patpat-run`) that checkpoints progress and stops at merge-ready. |
-| `/compact` + `/patpat` | Keeping long sessions lean; re-invoke `/patpat` after compaction or a restart if needed. |
+| `/compact` + `/patpat` | Keeping long sessions lean; `patpat-run` flushes durable state and receipts to disk before compaction so evidence survives `/compact` or restarts. |
 
 ### Practical Antigravity tips
 
@@ -160,7 +160,7 @@ REVIEW -> LEARN? -> propose and wait for approval -> approved edit -> VERIFY -> 
 | Prove a claim on the real app or artifact | [`patpat-verify`](skills/patpat-verify/SKILL.md) |
 | Get an independent, skeptical review | [`patpat-review`](skills/patpat-review/SKILL.md) |
 | Draw an architecture, workflow, or lifecycle diagram | [`patpat-repository-diagram`](skills/patpat-repository-diagram/SKILL.md) |
-| Check whether a flow can get stuck or break a rule, and see the bug as a path | [`patpat-statechart`](skills/patpat-statechart/SKILL.md) |
+| Check whether a flow can get stuck or break a rule (TLA+/TLC) or audit a Lean 4 proof graph | [`patpat-statechart`](skills/patpat-statechart/SKILL.md) |
 | Drive or resume long multi-phase work | [`patpat-run`](skills/patpat-run/SKILL.md) |
 | Commit and open a PR after verified work | [`patpat-ship`](skills/patpat-ship/SKILL.md) |
 
@@ -224,10 +224,10 @@ Skills stay flat under [`skills/`](skills/) for host discovery. Every row below 
 | Skill | Invocation | Purpose |
 | --- | --- | --- |
 | [`patpat-repository-diagram`](skills/patpat-repository-diagram/SKILL.md) | Explicit-only | Turn a brief, plan, or codebase into a self-contained interactive HTML/SVG diagram. |
-| [`patpat-statechart`](skills/patpat-statechart/SKILL.md) | Explicit-only | Model a flow's states, check rules with TLA+/TLC, and show broken rules as Mermaid paths. |
+| [`patpat-statechart`](skills/patpat-statechart/SKILL.md) | Explicit-only | Model flows with TLA+/TLC or audit Lean 4 (`v4.34.1`) proofs, showing gaps and broken rules as Mermaid/Pele diagrams. |
 | [`patpat-skill`](skills/patpat-skill/SKILL.md) | Explicit-only | Create or revise a reusable agent skill with behavioral proof. |
-| [`patpat-eval`](skills/patpat-eval/SKILL.md) | Explicit-only | Evaluate skill triggering and behavior using scoped, evidence-based trials. |
-| [`patpat-automation`](skills/patpat-automation/SKILL.md) | Explicit-only | Design or scaffold fail-closed external automation without enabling it. |
+| [`patpat-eval`](skills/patpat-eval/SKILL.md) | Explicit-only | Evaluate skill triggering, outcomes, and tool trajectories (`EXACT`/`IN_ORDER`/`ANY_ORDER`) using scoped, evidence-based trials. |
+| [`patpat-automation`](skills/patpat-automation/SKILL.md) | Explicit-only | Design or scaffold fail-closed external automation with Safe Outputs, CaMeL isolation, and `verify_automation.py` without enabling it. |
 | [`patpat-setup`](skills/patpat-setup/SKILL.md) | Explicit-only | Inspect the active host and install, validate, update, or remove Patpat. |
 
 </details>
@@ -312,7 +312,7 @@ Patpat does not turn capability into authority, and it does not claim more than 
 | Use | Needs |
 | --- | --- |
 | Core skills, hooks, durable runs, diagrams, saved model checks and replay | Python 3.11+, standard library only |
-| Native statechart and TLA+ model checking | Node 22.18 to 22.x or 23.6+ (or Bun 1.1.5+, Deno 2+), Java 11+, and TLC; mise installs Java and TLC on first run, or set `TLA2TOOLS` |
+| Native statechart, TLA+ model checking, and Lean 4 proof graphs | Node 22.18 to 22.x or 23.6+ (or Bun 1.1.5+, Deno 2+), Java 11+, and TLC (mise installs Java and TLC on first run, or set `TLA2TOOLS`); optional Lean `v4.34.1` toolchain for live `.lean` extraction (offline replay needs Node only) |
 | Saved-receipt statechart rendering | Node 22.18 to 22.x or 23.6+, and `npm ci` in `skills/patpat-statechart/scripts` |
 | Delivery and PR observation | `git` and an authenticated `gh` |
 
