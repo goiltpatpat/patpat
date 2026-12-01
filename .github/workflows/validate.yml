@@ -36,6 +36,15 @@ jobs:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/run_ci_suite.py --suite contracts
 
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Statechart Lean 4 offline tests
+        working-directory: skills/patpat-statechart/scripts
+        run: node --disable-warning=ExperimentalWarning --test test/lean-cli.test.ts test/lean-deps.test.ts test/lean-steps.test.ts test/lean-view.test.ts
+
       - name: Validate release tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -72,10 +81,14 @@ jobs:
           node-version: "22"
 
       # The Windows checkout converts goldens to CRLF and Java prints CRLF; replayed TLC output covers both.
-      - name: Statechart TLC output on a CRLF checkout
+      - name: Statechart TLC and Lean 4 corpus tests on a CRLF checkout
         working-directory: skills/patpat-statechart/scripts
         run: |
           node --test test/output-lines.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test --test-name-pattern="writes the committed chart and report from TLC's output" test/cli.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --disable-warning=ExperimentalWarning --test test/lean-deps.test.ts test/lean-steps.test.ts test/lean-view.test.ts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --disable-warning=ExperimentalWarning --test --test-name-pattern="lean corpus replay" test/lean-cli.test.ts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
