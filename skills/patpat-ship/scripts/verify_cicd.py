@@ -53,14 +53,20 @@ PUBLISH_CMD_RE = re.compile(
     r"twine\s+upload|cargo\s+publish|gh\s+release\s+(?:create|upload))\b"
 )
 
-SHELL_BYPASS_RE = re.compile(r"(?:\|\|\s*(?:true|:)\b|;\s*true\b)")
-UNTRUSTED_EVENT_INTERP_RE = re.compile(
-    r"\$\{\{\s*github\.(?:"
+SHELL_BYPASS_RE = re.compile(
+    r"(?:\|\|\s*(?:true\b|:(?=$|[\s;&|)]))|;\s*(?:true\b|:(?=$|[\s;&|)])))"
+)
+GH_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+UNTRUSTED_GH_CONTEXT_RE = re.compile(
+    r"\bgithub\.(?:"
     r"head_ref|"
     r"event\.(?:issue|pull_request|discussion)\.(?:title|body)|"
+    r"event\.pull_request\.head\.(?:ref|label)|"
     r"event\.(?:comment|review)\.body|"
-    r"event\.head_commit\.message"
-    r")\s*\}\}",
+    r"event\.head_commit\.(?:message|author\.(?:name|email))|"
+    r"event\.commits\[[^\]]+\]\.(?:message|author\.(?:name|email))|"
+    r"event\.workflow_run\.(?:head_branch|head_commit\.message)"
+    r")\b",
     re.IGNORECASE,
 )
 USES_VERSION_RE = re.compile(r"^([^@\s]+)@v(\d+)(?:\.\d+)*$", re.IGNORECASE)
@@ -288,6 +294,7 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                         "cancel_in_progress": None,
                         "has_environment": False,
                         "has_if": False,
+                        "continue_on_error": None,
                         "runs_on_lines": [],
                         "steps": [],
                     }
@@ -318,21 +325,33 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                         "uses": [],
                         "continue_on_error": None,
                         "run_lines": [],
+                        "subblock_indent": None,
                     }
                     current_job["steps"].append(current_step)
                     rest = stripped_raw[1:].strip()
                     if rest:
                         kv = _parse_key_value(rest)
                         if kv is not None:
-                            _record_step_kv(current_step, kv[0], kv[1], idx)
-                            if kv[0].lower() == "run" and BLOCK_SCALAR_RE.fullmatch(kv[1]):
-                                in_run_block = True
-                                run_block_indent = indent + 2
+                            if kv[0].lower() in {"env", "with"} and not kv[1]:
+                                current_step["subblock_indent"] = indent + 2
+                            else:
+                                _record_step_kv(current_step, kv[0], kv[1], idx)
+                                if kv[0].lower() == "run" and BLOCK_SCALAR_RE.fullmatch(kv[1]):
+                                    in_run_block = True
+                                    run_block_indent = indent + 2
                     continue
 
                 if current_step is not None and indent > step_item_indent:
+                    sub_indent = current_step["subblock_indent"]
+                    if sub_indent is not None:
+                        if indent > sub_indent:
+                            continue
+                        current_step["subblock_indent"] = None
                     kv = _parse_key_value(stripped_raw)
                     if kv is not None:
+                        if kv[0].lower() in {"env", "with"} and not kv[1]:
+                            current_step["subblock_indent"] = indent
+                            continue
                         _record_step_kv(current_step, kv[0], kv[1], idx)
                         if kv[0].lower() == "run" and BLOCK_SCALAR_RE.fullmatch(kv[1]):
                             in_run_block = True
@@ -388,6 +407,8 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                 current_job["has_environment"] = True
             elif jkl == "if":
                 current_job["has_if"] = True
+            elif jkl == "continue-on-error":
+                current_job["continue_on_error"] = (_is_bool_true(jv), idx)
             elif jkl == "runs-on":
                 for match in RUNNER_TOKEN_RE.finditer(jv):
                     current_job["runs_on_lines"].append((idx, match.group(1).lower()))
@@ -553,6 +574,20 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                     )
                 )
 
+        # Job-level continue-on-error weakens the CI gate
+        if job["continue_on_error"] is not None:
+            jcoe_val, jcoe_line = job["continue_on_error"]
+            if jcoe_val:
+                findings.append(
+                    Finding(
+                        rel_path,
+                        jcoe_line,
+                        "gate-weakening-continue-on-error",
+                        "error",
+                        f"job `{job['id']}` sets `continue-on-error: true`, weakening the CI gate",
+                    )
+                )
+
         for step in job["steps"]:
             # Gate weakening: continue-on-error
             if step["continue_on_error"] is not None:
@@ -603,7 +638,25 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                             )
                         )
 
-            # Gate weakening (`|| true`) + unguarded publish commands in `run:`
+            # Untrusted GitHub event interpolation in raw `run:` block (before `#` comment stripping,
+            # because GitHub Actions expands `${{ ... }}` before the shell parses comments).
+            if step["run_lines"]:
+                joined_run = "\n".join(text for _, text in step["run_lines"])
+                for expr_match in GH_EXPR_RE.finditer(joined_run):
+                    if UNTRUSTED_GH_CONTEXT_RE.search(expr_match.group(1)):
+                        line_offset = joined_run[: expr_match.start()].count("\n")
+                        err_line = step["run_lines"][min(line_offset, len(step["run_lines"]) - 1)][0]
+                        findings.append(
+                            Finding(
+                                rel_path,
+                                err_line,
+                                "untrusted-input-interpolation",
+                                "error",
+                                f"command in job `{job['id']}` interpolates untrusted GitHub event text directly into `run:`; bind via `env:` instead to prevent shell/prompt injection",
+                            )
+                        )
+
+            # Gate weakening (`|| true` / `|| :`) + unguarded publish commands in `run:`
             for run_line, cmd_text in step["run_lines"]:
                 stripped_cmd = cmd_text.strip()
                 if not stripped_cmd or stripped_cmd.startswith("#"):
@@ -617,16 +670,6 @@ def audit_workflow_text(rel_path: str, text: str) -> list[Finding]:
                             "gate-weakening-shell-bypass",
                             "error",
                             f"command in job `{job['id']}` swallows failures with `|| true` / `|| :` / `; true`",
-                        )
-                    )
-                if UNTRUSTED_EVENT_INTERP_RE.search(effective_cmd):
-                    findings.append(
-                        Finding(
-                            rel_path,
-                            run_line,
-                            "untrusted-input-interpolation",
-                            "error",
-                            f"command in job `{job['id']}` interpolates untrusted GitHub event text directly into `run:`; bind via `env:` instead to prevent shell/prompt injection",
                         )
                     )
                 if PUBLISH_CMD_RE.search(effective_cmd):
@@ -1040,7 +1083,94 @@ jobs:
         res = audit_repository(root)
         assert res["ok"], f"expected env-bound untrusted input workflow to pass, got: {res['findings']}"
 
-    print("verify_cicd.py self-test: PASS (10 scenarios verified)")
+    # 11. `|| :` shell bypass + job-level `continue-on-error: true` fail
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _write_workflow(
+            root,
+            "bypass-colon-and-job-coe.yml",
+            """name: Bypass Colon And Job COE
+on: [pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: pytest || :
+""",
+        )
+        res = audit_repository(root)
+        assert not res["ok"], "expected || : and job-level continue-on-error to fail"
+        rules = {f["rule"] for f in res["findings"]}
+        assert {"gate-weakening-shell-bypass", "gate-weakening-continue-on-error"}.issubset(rules), f"got {rules}"
+
+    # 12. Comment, wrapper, multi-line, and pull_request.head.ref injection bypasses fail
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _write_workflow(
+            root,
+            "injection-bypasses.yml",
+            """name: Injection Bypasses
+on: [pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          # Title: ${{ github.event.issue.title }}
+          echo "${{ github.event.pull_request.head.ref || 'main' }}"
+          echo "${{
+            github.event.issue.body
+          }}"
+""",
+        )
+        res = audit_repository(root)
+        assert not res["ok"], "expected comment/wrapper/multiline injection bypasses to fail"
+        inj = [f for f in res["findings"] if f["rule"] == "untrusted-input-interpolation"]
+        assert len(inj) == 3, f"expected 3 untrusted-input-interpolation findings, got {len(inj)}: {inj}"
+
+    # 13. Nested env:/with: keys named `run` or `continue-on-error` do not trigger false positives
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        _write_workflow(
+            root,
+            "nested-env-with.yml",
+            """name: Nested Env With
+on: [pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          continue-on-error: true
+      - name: Safe env bind
+        env:
+          run: ${{ github.event.issue.body }}
+        run: printf '%s\\n' "$run"
+""",
+        )
+        res = audit_repository(root)
+        assert res["ok"], f"expected nested env/with keys not to false-positive, got: {res['findings']}"
+
+    print("verify_cicd.py self-test: PASS (13 scenarios verified)")
     return 0
 
 

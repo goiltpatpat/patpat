@@ -181,6 +181,10 @@ LEARN_VERIFY_COMMAND = (
     "python3 <loaded-skill-directory>/scripts/verify_corrections.py --root <workspace-root>"
 )
 CICD_VERIFIER = Path("skills/patpat-ship/scripts/verify_cicd.py")
+AUTOMATION_VERIFIER = Path("skills/patpat-automation/scripts/verify_automation.py")
+AUTOMATION_VERIFY_COMMAND = (
+    "python3 <loaded-skill-directory>/scripts/verify_automation.py --root <workspace-root>"
+)
 FORMAL_VERIFY_COMMAND = (
     "python3 skills/patpat-run/scripts/check_assignment_model.py --pure-python"
 )
@@ -809,6 +813,7 @@ def validate_skill_ontology(
             "formal-model-verified",
             "workspace-map-current",
             "durable-constraint-recorded",
+            "automation-pipeline-settled",
         }
         for state in ontology.get("produces_state", []):
             if state in disallowed_generic_states and command in generic_commands:
@@ -827,6 +832,8 @@ def validate_skill_ontology(
             errors.append(f"{path}: learn verification_cmd must invoke its bundled correction ledger verifier")
         elif path.parent.name == "patpat-formal-verify" and command != FORMAL_VERIFY_COMMAND:
             errors.append(f"{path}: formal verify verification_cmd must invoke --pure-python model checking")
+        elif path.parent.name == "patpat-automation" and command != AUTOMATION_VERIFY_COMMAND:
+            errors.append(f"{path}: automation verification_cmd must invoke its bundled verifier")
     return ontology
 
 
@@ -860,6 +867,7 @@ def validate_workspace_mapper_resource(root: Path, errors: list[str]) -> None:
         (DELIVERY_VERIFIER, "delivery"),
         (LEARN_VERIFIER, "correction ledger"),
         (CICD_VERIFIER, "cicd"),
+        (AUTOMATION_VERIFIER, "automation"),
     ):
         verifier = root / verifier_path
         if not verifier.is_file() or verifier.is_symlink():
@@ -3630,6 +3638,8 @@ def run_self_test(
         ("bounded GitHub pull-request watch", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "watch_pr.py"), "--self-test"]),
         ("bounded GitHub PR stack watch", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "watch_pr_stack.py"), "--self-test"]),
         ("read-only GitHub PR stack discovery", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "discover_pr_stack.py"), "--self-test"]),
+        ("CI/CD static workflow verifier", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "verify_cicd.py"), "--self-test"]),
+        ("automation Safe Outputs verifier", [sys.executable, str(root / "skills" / "patpat-automation" / "scripts" / "verify_automation.py"), "--self-test"]),
         ("verify-ready check", [sys.executable, str(root / "scripts" / "verify_ready.py"), "--self-test"]),
     ]
 
