@@ -14,7 +14,7 @@ When invoked directly, read the [operating protocol](../patpat-loop/references/o
 
 Read [proof over proxy](../patpat-loop/principles/proof-over-proxy.md), explain the number, fix root causes, and smallest safe change. Apply the [performance playbook](../patpat-loop/playbooks/performance.md) and [benchmark checklist](../patpat-loop/references/benchmark-checklist.md).
 
-Measure the reported surface before reading toward a preferred cause. Keep workload, environment, warm-up, sample policy, and units comparable. Locate the dominant cost, change one causal variable, and preserve correctness and safety invariants.
+Measure the reported surface before reading toward a preferred cause. Keep workload, environment, warm-up, sample policy, and units comparable. Locate the dominant cost (optimize or port only the measured hot path rather than rewriting the whole subsystem), change one causal variable, and preserve correctness and safety invariants. When replacing or porting a hot function, prove differential equivalence against the original implementation by replaying recorded real inputs plus boundary edge cases (empty, `NaN`/infinity, non-ASCII, error paths) before swapping, confirm the speedup clears any FFI/boundary overhead, and keep a clean reversible fallback switch for risky swaps.
 
 When the objective requires sustained improvement toward a numeric target rather than one regression fix, apply the [metric hillclimb playbook](../patpat-loop/playbooks/metric-hillclimb.md) through `patpat-run`.
 
