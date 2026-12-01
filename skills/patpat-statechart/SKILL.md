@@ -1,6 +1,6 @@
 ---
 name: patpat-statechart
-description: Model a flow's states, check its rules with TLA+/TLC, and render broken rules as Mermaid statechart paths.
+description: Model a flow's states with TLA+/TLC or compile a Lean 4 proof to plain-English Mermaid lemma graphs, proof trees, and audit reports.
 disable-model-invocation: true
 metadata:
   patpat.ontology: '{"schema":"patpat-ontology/v1","mutation_level":"LOCAL_MUTATION","target_entity":"Artifact","requires_state":["workspace-root-open"],"produces_state":[],"verification_cmd":""}'
@@ -33,10 +33,14 @@ Work in a scratch folder outside the repository (`SPEC.tla`, `SPEC.cfg`, `view.m
 
 ```sh
 <skill dir>/scripts/statechart SPEC.tla [--config FILE] [--view FILE] [--out DIR]
+<skill dir>/scripts/statechart FILE.lean THEOREM [--view FILE] [--tactics] [--out DIR]
 ```
 
-- `--out` must be a new or empty folder (use a new folder on reruns).
-- Exit codes: `0` all rules hold; `1` rule broken; `2` TLC/command error; `130`/`143` interrupted (only `0` and `1` emit output).
+- `--out` must be a new or empty folder (use a new folder on reruns; point `--out` outside the checkout).
+- **TLA+ exit codes**: `0` all rules hold; `1` rule broken; `2` TLC/command error; `130`/`143` interrupted (only `0` and `1` emit output). `--tactics` exits `2` on `.tla`.
+- **Lean 4 mode (`v4.34.1`)**: elaborates `FILE.lean` once (`--config` exits `2`), writing `lemmas.mmd` (theorem dependency DAG, <=60 nodes), `proof.mmd` (proof tree, <=40 blocks; `--tactics` includes raw tactic lines), `report.md`, and `facts.json`. Copy Lake packages to a scratch folder first so `.lake/` stays out of your checkout.
+  - **View soundness (`--view FILE` exporting `title`, `lemma`, `group`, `branch`, `caseLabel`)**: a view can never hide the target theorem, any `sorry`/failing step, custom axiom, native computation node, or lemma depending on an unproven gap (exits `2`), and never recolors trust classes.
+  - **Lean exit codes**: `0` closed proof using at most `propext`/`Classical.choice`/`Quot.sound`; `1` audit finding (`sorry`, failing step, open goal, `native_decide`/`Lean.ofReduceBool`, custom axiom); `2` bad args/view/pin/theorem/invariant failure. Lean charts explain proofs and do not replace a standalone build or axiom verification gate.
 - See [`references/modeling-and-handoff.md`](references/modeling-and-handoff.md#runtime-and-platform-setup) for Node/Bun/Deno/Windows setup, `TLA2TOOLS` (v1.7.4), and `JAVA` (11+).
 
 ## Verify
