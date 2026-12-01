@@ -136,8 +136,9 @@ function binName(name: string): string {
 
 function withBinDir(binDir: string, baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const sep = process.platform === "win32" ? ";" : ":";
-  const prev = baseEnv.PATH ?? "";
-  return { ...baseEnv, PATH: prev ? `${binDir}${sep}${prev}` : binDir };
+  const pathKey = Object.keys(baseEnv).find((k) => k.toLowerCase() === "path") ?? "PATH";
+  const prev = baseEnv[pathKey] ?? "";
+  return { ...baseEnv, [pathKey]: prev ? `${binDir}${sep}${prev}` : binDir };
 }
 
 function parseLeanVersionOutput(text: string): string | undefined {
@@ -256,27 +257,29 @@ async function resolveToolchain(input: {
     }
     if (where.status === 0 && !where.error) {
       const root = where.stdout.trim();
-      const candidates = [
-        path.join(root, "bin"),
-        ...fs
-          .readdirSync(root, { withFileTypes: true })
-          .filter((e) => e.isDirectory())
-          .map((e) => path.join(root, e.name, "bin")),
-      ];
-      for (const binDir of candidates) {
-        const lean = path.join(binDir, binName("lean"));
-        const lake = path.join(binDir, binName("lake"));
-        if (fs.existsSync(lean) && fs.existsSync(lake)) {
-          const env = withBinDir(binDir, process.env);
-          await verifyLeanVersion({
-            lean,
-            env,
-            cwd: input.pkgDir,
-            wanted,
-            source: `mise toolchain ${toolSpec}`,
-            signal: input.signal,
-          });
-          return { lean, lake, env };
+      if (root && fs.existsSync(root) && fs.statSync(root).isDirectory()) {
+        const candidates = [
+          path.join(root, "bin"),
+          ...fs
+            .readdirSync(root, { withFileTypes: true })
+            .filter((e) => e.isDirectory())
+            .map((e) => path.join(root, e.name, "bin")),
+        ];
+        for (const binDir of candidates) {
+          const lean = path.join(binDir, binName("lean"));
+          const lake = path.join(binDir, binName("lake"));
+          if (fs.existsSync(lean) && fs.existsSync(lake)) {
+            const env = withBinDir(binDir, process.env);
+            await verifyLeanVersion({
+              lean,
+              env,
+              cwd: input.pkgDir,
+              wanted,
+              source: `mise toolchain ${toolSpec}`,
+              signal: input.signal,
+            });
+            return { lean, lake, env };
+          }
         }
       }
     }

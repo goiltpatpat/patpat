@@ -15,15 +15,24 @@ from typing import Any
 SCHEMA_ID = "patpat-automation/v1"
 VALID_MIN_INTEGRITY = frozenset({"approved", "unapproved", "none"})
 STOP_AFTER_RE = re.compile(r"^\+([1-9]\d*)([hdw])$")
+MAX_STOP_AFTER_HOURS = 365 * 24
 INLINE_SECRET_RE = re.compile(
-    r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
+    r"(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|"
     r"sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|"
     r"-----BEGIN\s+[A-Z ]*PRIVATE KEY-----)"
 )
 REPO_SECRET_PATH_RE = re.compile(r"(?:^|/)\.env(?:\.|$)|^\./", re.IGNORECASE)
-UNTRUSTED_INTERP_RE = re.compile(
-    r"\$\{\{\s*github\.(?:head_ref|event\.(?:issue|pull_request|discussion)\.(?:title|body)|"
-    r"event\.(?:comment|review)\.body|event\.head_commit\.message)\s*\}\}",
+GH_EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+UNTRUSTED_GH_CONTEXT_RE = re.compile(
+    r"\bgithub\.(?:"
+    r"head_ref|"
+    r"event\.(?:issue|pull_request|discussion)\.(?:title|body)|"
+    r"event\.pull_request\.head\.(?:ref|label)|"
+    r"event\.(?:comment|review)\.body|"
+    r"event\.head_commit\.(?:message|author\.(?:name|email))|"
+    r"event\.commits\[[^\]]+\]\.(?:message|author\.(?:name|email))|"
+    r"event\.workflow_run\.(?:head_branch|head_commit\.message)"
+    r")\b",
     re.IGNORECASE,
 )
 
@@ -131,7 +140,9 @@ def audit_spec_dict(rel_path: str, data: Any, *, allow_enabled: bool = False) ->
         )
 
     secret_source = data.get("secret_source")
-    if isinstance(secret_source, str) and REPO_SECRET_PATH_RE.search(secret_source.strip()):
+    if isinstance(secret_source, str) and REPO_SECRET_PATH_RE.search(
+        secret_source.strip().replace("\\", "/")
+    ):
         findings.append(
             Finding(
                 rel_path,
@@ -164,8 +175,19 @@ def audit_spec_dict(rel_path: str, data: Any, *, allow_enabled: bool = False) ->
             )
         )
 
-    # CaMeL dual-role isolation for untrusted inputs
-    if data.get("untrusted_inputs") is True and data.get("quarantined_parser") is not True:
+    # CaMeL dual-role isolation for untrusted inputs (strict boolean to fail closed)
+    untrusted_inputs = data.get("untrusted_inputs")
+    if not isinstance(untrusted_inputs, bool):
+        findings.append(
+            Finding(
+                rel_path,
+                "untrusted_inputs",
+                "invalid-untrusted-inputs",
+                "error",
+                "`untrusted_inputs` must be explicitly declared as a boolean",
+            )
+        )
+    elif untrusted_inputs and data.get("quarantined_parser") is not True:
         findings.append(
             Finding(
                 rel_path,
@@ -210,8 +232,20 @@ def audit_spec_dict(rel_path: str, data: Any, *, allow_enabled: bool = False) ->
                     "`safe_outputs.max_outputs` must be an integer between 1 and 50",
                 )
             )
+        title_prefix = safe_outputs.get("title_prefix")
+        if not isinstance(title_prefix, str) or not title_prefix.strip():
+            findings.append(
+                Finding(
+                    rel_path,
+                    "safe_outputs.title_prefix",
+                    "missing-title-prefix",
+                    "error",
+                    "`safe_outputs.title_prefix` must be a non-empty string",
+                )
+            )
         stop_after = safe_outputs.get("stop_after")
-        if not isinstance(stop_after, str) or not STOP_AFTER_RE.match(stop_after.strip()):
+        stop_match = STOP_AFTER_RE.match(stop_after.strip()) if isinstance(stop_after, str) else None
+        if not stop_match:
             findings.append(
                 Finding(
                     rel_path,
@@ -221,6 +255,20 @@ def audit_spec_dict(rel_path: str, data: Any, *, allow_enabled: bool = False) ->
                     "`safe_outputs.stop_after` must be a bounded relative TTL like `+24h`, `+30d`, or `+12w`",
                 )
             )
+        else:
+            amount = int(stop_match.group(1))
+            unit = stop_match.group(2)
+            unit_hours = {"h": 1, "d": 24, "w": 24 * 7}[unit]
+            if amount * unit_hours > MAX_STOP_AFTER_HOURS:
+                findings.append(
+                    Finding(
+                        rel_path,
+                        "safe_outputs.stop_after",
+                        "invalid-stop-after-ttl",
+                        "error",
+                        "`safe_outputs.stop_after` exceeds the 365-day maximum TTL bound",
+                    )
+                )
         min_integrity = safe_outputs.get("min_integrity")
         if not isinstance(min_integrity, str) or min_integrity not in VALID_MIN_INTEGRITY:
             findings.append(
@@ -255,7 +303,7 @@ def audit_spec_dict(rel_path: str, data: Any, *, allow_enabled: bool = False) ->
                     f"inline secret/token material detected in `{field_path}`",
                 )
             )
-        if UNTRUSTED_INTERP_RE.search(text):
+        if any(UNTRUSTED_GH_CONTEXT_RE.search(m.group(1)) for m in GH_EXPR_RE.finditer(text)):
             findings.append(
                 Finding(
                     rel_path,
@@ -280,14 +328,34 @@ def _discover_specs(root: Path) -> list[Path]:
     return found
 
 
-def audit_paths(root: Path, spec_paths: list[Path], *, allow_enabled: bool = False) -> dict[str, Any]:
+def audit_paths(
+    root: Path,
+    spec_paths: list[Path],
+    *,
+    allow_enabled: bool = False,
+    allow_empty: bool = False,
+) -> dict[str, Any]:
     resolved_root = root.resolve()
     if not spec_paths:
+        if allow_empty:
+            return {
+                "root": resolved_root.as_posix(),
+                "specs_checked": 0,
+                "findings": [],
+                "ok": True,
+            }
+        missing = Finding(
+            ".patpat/automation.json",
+            "$",
+            "missing-automation-spec",
+            "error",
+            "no automation specs found under `.patpat/automation.json` or `.patpat/automation/*.json`",
+        )
         return {
             "root": resolved_root.as_posix(),
             "specs_checked": 0,
-            "findings": [],
-            "ok": True,
+            "findings": [asdict(missing)],
+            "ok": False,
         }
 
     all_findings: list[Finding] = []
@@ -326,33 +394,54 @@ def self_test() -> int:
     assert "enabled-by-default" in rules, f"expected enabled-by-default, got: {rules}"
     assert not audit_spec_dict("enabled.json", enabled_spec, allow_enabled=True)
 
-    # 3. Missing write-critical fields + repo-local .env secret source fails closed
-    bad = {"schema": SCHEMA_ID, "enabled": False, "secret_source": ".env.prod"}
+    # 3. Missing write-critical fields + Windows backslash .env secret source fails closed
+    bad = {"schema": SCHEMA_ID, "enabled": False, "secret_source": r".\.env.prod"}
     rules = {f.rule for f in audit_spec_dict("bad.json", bad)}
-    for expected in ("missing-required-field", "missing-allowed-writes", "repo-local-secret-source", "missing-safe-outputs"):
+    for expected in (
+        "missing-required-field",
+        "missing-allowed-writes",
+        "repo-local-secret-source",
+        "invalid-untrusted-inputs",
+        "missing-safe-outputs",
+    ):
         assert expected in rules, f"missing {expected} in {rules}"
 
-    # 4. Untrusted inputs without quarantined_parser fails (CaMeL isolation)
+    # 4. Untrusted inputs without quarantined_parser OR non-boolean untrusted_inputs fails
     camel_bad = template_spec()
     camel_bad["quarantined_parser"] = False
     rules = {f.rule for f in audit_spec_dict("camel.json", camel_bad)}
     assert "missing-quarantined-parser" in rules, f"expected missing-quarantined-parser, got: {rules}"
+    camel_str = template_spec()
+    camel_str["untrusted_inputs"] = "true"
+    camel_str["quarantined_parser"] = False
+    rules = {f.rule for f in audit_spec_dict("camel-str.json", camel_str)}
+    assert "invalid-untrusted-inputs" in rules, f"expected invalid-untrusted-inputs, got: {rules}"
 
-    # 5. Bad TTL, max_outputs, inline secret, and untrusted interpolation fail
+    # 5. Unbounded TTL, max_outputs, missing title_prefix, ghs_ secret, and wrapped interpolation fail
     toxic = template_spec()
-    toxic["safe_outputs"]["stop_after"] = "forever"
+    toxic["safe_outputs"]["stop_after"] = "+999999999w"
     toxic["safe_outputs"]["max_outputs"] = 999
-    toxic["idempotency_key"] = "ghp_1234567890abcdefghij1234567890"
-    toxic["trigger_identity"] = "issue:${{ github.event.issue.body }}"
+    toxic["safe_outputs"]["title_prefix"] = ""
+    toxic["idempotency_key"] = "ghs_1234567890abcdefghij1234567890"
+    toxic["trigger_identity"] = "pr:${{ github.event.pull_request.head.ref || 'main' }}"
     rules = {f.rule for f in audit_spec_dict("toxic.json", toxic)}
-    for expected in ("invalid-stop-after-ttl", "invalid-max-outputs", "inline-secret-detected", "untrusted-interpolation"):
+    for expected in (
+        "invalid-stop-after-ttl",
+        "invalid-max-outputs",
+        "missing-title-prefix",
+        "inline-secret-detected",
+        "untrusted-interpolation",
+    ):
         assert expected in rules, f"missing {expected} in {rules}"
 
-    # 6. Directory discovery works on empty and populated workspaces
+    # 6. Directory discovery fails closed on empty workspace unless allow_empty=True
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
-        empty_res = audit_paths(root, _discover_specs(root))
-        assert empty_res["ok"] and empty_res["specs_checked"] == 0
+        empty_closed = audit_paths(root, _discover_specs(root))
+        assert not empty_closed["ok"] and empty_closed["specs_checked"] == 0
+        assert empty_closed["findings"][0]["rule"] == "missing-automation-spec"
+        empty_allowed = audit_paths(root, _discover_specs(root), allow_empty=True)
+        assert empty_allowed["ok"] and empty_allowed["specs_checked"] == 0
         spec_file = root / ".patpat" / "automation" / "triage.json"
         spec_file.parent.mkdir(parents=True, exist_ok=True)
         spec_file.write_text(json.dumps(template_spec(), indent=2), encoding="utf-8")
@@ -370,6 +459,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path("."), help="Workspace root to scan.")
     parser.add_argument("--spec", type=Path, action="append", help="Explicit automation JSON spec path.")
     parser.add_argument("--allow-enabled", action="store_true", help="Permit `enabled: true` when explicitly authorized.")
+    parser.add_argument("--allow-empty", action="store_true", help="Exit 0 when no automation specs are present.")
     parser.add_argument("--template", action="store_true", help="Print canonical patpat-automation/v1 JSON template.")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     parser.add_argument("--self-test", action="store_true", help="Run built-in self-tests and exit.")
@@ -385,10 +475,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     specs = args.spec if args.spec else _discover_specs(args.root)
-    report = audit_paths(args.root, specs, allow_enabled=args.allow_enabled)
+    report = audit_paths(args.root, specs, allow_enabled=args.allow_enabled, allow_empty=args.allow_empty)
     if args.json:
         print(json.dumps(report, indent=2))
-    elif report["specs_checked"] == 0:
+    elif report["specs_checked"] == 0 and report["ok"]:
         print(f"OK: no automation specs detected under {report['root']}")
     elif report["ok"]:
         print(f"OK: {report['specs_checked']} automation spec(s) passed Safe Outputs verification")

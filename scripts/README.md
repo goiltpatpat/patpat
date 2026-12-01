@@ -22,4 +22,5 @@ Tooling in `scripts/` splits into **user-facing package & validation tools** and
 | `eval_routing.py` | Skill trigger and route-catalog evaluation harness. |
 | `context_footprint.py` | Measure prompt-time skill metadata and context footprint across hosts. |
 | `dry_run_loop.py` | Deterministic dry-run harness for the Patpat loop state machine and gates. |
+| `run_ci_suite.py` | Parallel CI test suite runner backing `contracts` and `windows-paths` GitHub Actions jobs. |
 | `sanitize_logs.py` | Redact secrets and machine-local paths from evaluation logs. |
