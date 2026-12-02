@@ -26,11 +26,11 @@ When explicitly asked to design, harden, or audit CI/CD or release pipelines (or
 
 Consume durable state when it exists. [Delivery proof](../patpat-run/references/delivery-proof.md) defines what binds a commit, which gate each delivered head uses, and how slices and whole programs differ. A failed gate stops delivery; a passed gate grants no authority.
 
-Inspect version-control state, unrelated dirty files, and secrets before any git write. Workers never ship. Re-check the remote revision after the action.
+Inspect version-control state, unrelated dirty files, and secrets before any git write. Strip out-of-scope refactors and slice large multi-concern diffs into a stack (any diff edit requires fresh `patpat-verify` and `patpat-review`). Workers never ship. Re-check the remote revision after the action.
 
 Pause for production deploy, package publish, force-push, secret rotation, and risky auth, billing, or permission changes. Explain blast radius, rollback, and verification before continuing.
 
-Lead every pull request description and delivery summary with a **Merge-Danger Callout** (`Door: one-way | two-way` and `Blast Radius`) so human reviewers triage by merge danger before reading line-by-line; keep PR bodies <= 40 lines (state the goal under `## Why` and link long logs or tables in a file or PR comment).
+Lead every PR description and delivery summary with a **Merge-Danger Callout** (`Door: one-way | two-way`, `Blast Radius`) and a one-line **Residual Uncertainty** note (what remains unverified or fragile); keep PR bodies <= 40 lines (`## Why`, fail-to-pass proof when applicable, and links for long logs or tables).
 
 ## Proof closure
 
