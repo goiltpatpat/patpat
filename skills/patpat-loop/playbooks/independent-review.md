@@ -2,13 +2,23 @@
 
 Read repository truth, [proof over proxy](../principles/proof-over-proxy.md), and preserve safety.
 
+## Risk-tiered review depth
+
+Match reviewer isolation to blast radius so routine PRs stay fast and noise-free while high-risk changes get independent dual-axis scrutiny:
+
+| Tier | Trigger | Reviewer Topology | Receipt / Gate |
+| --- | --- | --- | --- |
+| **Tier 0 (Verify only)** | Clear, bounded, reversible local edit with no delivery intent, security/auth/billing/secrets, cross-cutting/architecture scope, or durable-run `LEARN`/`REPORT` | 0 reviewers (`patpat-verify` only) | Local proof closure |
+| **Tier 1 (Standard delivery)** | Small-to-medium bounded PR (`Door: two-way`, `< 4` files, `< 250` changed lines, no high-risk surface below) | **1** fresh read-only reviewer running Spec Fidelity then Standards Compliance serially | `verify_review.py --root <workspace-root>` (`isolation: "serial"` or omitted) |
+| **Tier 2 (High-risk / Dual-Axis)** | Any `Door: one-way`, auth/security/billing/permissions/secrets/crypto, schema migration, concurrency/state machine, `>= 4` files or `>= 250` changed lines, new executable script/verifier, durable-run `LEARN`/`REPORT` or release, or explicit user request | **2 parallel fresh (non-forked)** read-only reviewers (`Spec fidelity` + `Standards compliance`) | `verify_review.py --root <workspace-root> --require-isolated-axes` (`axes: ["spec-fidelity", "standards-compliance"]`, `isolation: "parallel-fresh"`) |
+
 ## Review steps
 
-1. Freeze the objective, proof contract, exact diff/artifact, and raw verification receipts.
+1. Freeze the objective, proof contract, exact diff/artifact, and raw verification receipts; classify the change into Tier 1 or Tier 2 above (always escalate when uncertain).
 2. Use a separate read-only reviewer for high-risk work when available and authorized; enforce double-blind review (pass only objective, proof contract, exact diff or patch path, snapshot binding, and raw verification receipts—strip implementer chain-of-thought, rationalizations, and intended conclusion). When the reviewer has no shell, include raw command outputs and any mutation-resilience proof in the packet; the reviewer reports missing packet artifacts as a verification gap rather than guessing, and the parent records the delivery review receipt after receiving the verdict. Maintain strict anti-sycophancy (no flattery or apologetic filler); lead with critique.
-3. Trace changed contracts, callers, side effects, and safety boundaries.
+3. Trace changed contracts, callers, side effects, and safety boundaries. On large diffs, chunk review by **semantic slices** (contract/schema -> core logic -> callers/tests) rather than linear line order to prevent lost-in-the-middle attention decay.
 4. Execute the solution-integrity audit.
-5. Reconcile material requirements with the proof contract and try to falsify both implementation and proof claims (passing declared claims does not cover omitted requirements).
+5. Reconcile material requirements with the proof contract and try to falsify both implementation and proof claims (passing declared claims does not cover omitted requirements). Before emitting any `blocker` or `high` finding, run a **falsification filter**: trace data-flow reachability and existing guards (callers, types, tests) to confirm the defect is real and reachable; drop unverified speculation to prevent alert fatigue.
 6. Report evidence-backed findings by severity (`blocker`, `high`, `medium`, `low`), discarding speculative style noise. Require a concrete failing input or contract impact for every finding; treat explicit `shortcut: <limit>, <when to upgrade>` comments as deliberate decisions unless expected load or current inputs already cross the stated limit, and split code by job rather than line count. Prefer compact diff/tree shapes from [earned representation](../references/earned-representation.md) for structural issues.
 7. For accepted findings, name the earliest invalid decision via [failure edges](../references/execution-graph.md) and require the smallest fix + named re-verification.
 8. Inspect the corrected artifact directly rather than accepting a summary.

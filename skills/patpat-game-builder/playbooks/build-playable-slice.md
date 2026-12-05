@@ -13,8 +13,8 @@ Read [gameplay contract](../principles/gameplay-contract.md) and the applicable 
 
 ## Shape and implement
 
-1. Choose the smallest end-to-end slice that exercises the requested decision or action. Avoid isolated mechanics that cannot reach visible feedback or an outcome.
-2. Sketch the relevant state transitions and invariants before coding. Cover only the states needed by the acceptance list; do not introduce an architecture layer solely for hypothetical future content.
+1. Choose the smallest end-to-end slice that exercises the **core 10–30 second gameplay verb** (greybox first: prove movement, decision, risk, and feedback feel right before building menus, inventories, or extra levels). Avoid isolated mechanics that cannot reach visible feedback or an outcome.
+2. Sketch the relevant state transitions, invariants, and a compact **tuning table** (feel/balance constants in one place) before coding. Cover only the states needed by the acceptance list; do not introduce an architecture layer solely for hypothetical future content.
 3. Reuse the project's input, scene, UI, asset, and test patterns. Choose a new engine only if the user specified it or the existing project cannot satisfy the target. For a new project, use a supported runtime already available in the workspace and explain why it fits.
 4. Implement rule and feedback together. Keep controls functional, status legible, and success, failure, pause, or replay paths reachable when they are in scope. Placeholder art is acceptable only when the user did not request finished visuals and the placeholder does not hide the mechanic.
 5. For each deterministic rule change, write one focused behavior check in the project's existing harness when practicable. Run it to establish the expected failing assertion, implement only enough to satisfy that invariant, then rerun it before starting the next slice. Do not batch speculative tests or test private implementation details. If timing, physics, input feel, or another rule cannot be represented by the harness, state why; keep the actual target-runtime playthrough as a separate gate. Use seeded randomness only when needed to reproduce a rule.
