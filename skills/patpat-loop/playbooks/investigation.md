@@ -37,3 +37,8 @@ Follow [the how-report contract](../../patpat-inspect/references/how-report.md).
 ## Teach
 
 When the user asks you to teach them or help them really understand the path, the user-facing reply is the explanation, not a report about the work. Weave how findings and, when reasons matter, rationale-forensics findings into one plain layered explanation. Keep why hedges. Prefer the smallest useful form from [earned representation](../references/earned-representation.md) when flow or ownership is hard in prose; teach may still add one part at a time. Required how-report and why-report headings remain the inspect artifact. There is no `/teach` skill.
+
+## Runtime and Trace Forensics
+
+- **Live runtime symptom** (leak, idle spin, glitch): capture passively first (sample, inspect counters, compare quiet vs active state) without hot-patching, injecting, or altering the live process; escalate to `patpat-perf` or `patpat-debug` only when a fix is authorized.
+- **Captured trace, profile, spindump, or heap snapshot**: map hotspots, retainer paths, or lock contention directly to owning code symbols and call paths before proposing a cause; state what the capture covers and what it cannot prove.

@@ -31,7 +31,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | --- | --- |
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | แกนกลางของวิจารณญาณ ความปลอดภัย กฎเกณฑ์เกี่ยวกับ Git และหลักฐานเชิงประจักษ์ที่ทุกเส้นทางต้องปฏิบัติตาม |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | แนวทางการตัดสินใจสำหรับสถานการณ์เฉพาะ: การแก้บั๊ก, การทำ migration, การส่งมอบ PR, ปัญหาประสิทธิภาพถดถอย, การรับช่วงต่องานในเซสชัน |
-| [Skills](#เลือก-skill-ที่เหมาะสม) | จุดเริ่มต้นการทำงานที่โฟกัส 29 รูปแบบ ตั้งแต่การอ่านวิเคราะห์อย่างเดียว ไปจนถึงการตรวจ statechart และการส่งมอบงาน |
+| [Skills](#เลือก-skill-ที่เหมาะสม) | จุดเริ่มต้นการทำงานที่โฟกัส 30 รูปแบบ ตั้งแต่การอ่านวิเคราะห์อย่างเดียว ไปจนถึงการตรวจ statechart และการส่งมอบงาน |
 | Evidence | เครื่องมือแบบ Deterministic ที่ Agent เชื่อถือได้มากกว่าข้อสรุปของตัวเอง: เครื่องจักรสถานะสำหรับงานยาว (durable-run state machine), ตัวตรวจแผน/CI/Automation (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 ระดับ AST (`unslop_ast_check.py`), assignment fencing, การพิสูจน์ด้วย TLA+/TLC และ Lean 4, และรายงานที่ผูกใบเสร็จกับ exact head |
 | Host adapters | ส่วนเชื่อมต่อแบบบางสำหรับแต่ละโฮสต์ ไม่มีการกำหนดพฤติกรรมใหม่หรือให้สิทธิ์อำนาจเพิ่มเติมโดยพลการ |
 
@@ -167,7 +167,7 @@ REVIEW -> LEARN? -> เสนอและรอการอนุมัติ ->
 ทักษะการวาดแผนภาพ (diagram) และ statechart ทำงานร่วมกันเป็นคู่: แผนภาพวงจรชีวิตสามารถใช้เป็นจุดเริ่มต้นสร้าง statechart ด้วย label เดียวกัน และเมื่อพบกฎที่ถูกละเมิด จะส่งผลกลับมายังแผนภาพเป็นเรื่องราวแบบนำทางที่ระบุจุดที่ flow ผิดพลาด
 
 <details>
-<summary>ดูรายการ Skill ทั้งหมด 29 รายการ (แยกตามเฟสงานและวิธีเรียกใช้)</summary>
+<summary>ดูรายการ Skill ทั้งหมด 30 รายการ (แยกตามเฟสงานและวิธีเรียกใช้)</summary>
 
 Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภายใต้ [`skills/`](skills/) เพื่อให้ทุกโฮสต์ค้นพบได้ตรงกัน ตารางด้านล่างจัดกลุ่มตาม **เฟสของกระบวนการทำงาน (Workflow Phase)** และ **นโยบายการเรียกใช้ (Invocation)** (`Model-invoked` สามารถโหลดจากคำขอภาษาธรรมดาบนโฮสต์ที่รองรับ; `Explicit-only` ตั้งค่า `disable-model-invocation: true` และต้องเรียกใช้ด้วยชื่อโดยตรง)
 
@@ -211,6 +211,7 @@ Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภา
 | [`patpat-formal-verify`](skills/patpat-formal-verify/SKILL.md) | Explicit-only | สร้างหรือดูแลรักษาชุดตรวจสอบโมเดลแบบ formal สำหรับเงื่อนไขสถานะหรือ concurrency ที่สำคัญ |
 | [`patpat-review`](skills/patpat-review/SKILL.md) | Explicit-only | ท้าทายการเปลี่ยนแปลง diff และหลักฐานอย่างเป็นอิสระโดยไม่แก้ไขไฟล์ |
 | [`patpat-unslop`](skills/patpat-unslop/SKILL.md) | Explicit-only | ตัดเนื้อหาส่วนเกินออกจากเอกสารวิศวกรรม ข้อความ PR และ diff |
+| [`patpat-ablate`](skills/patpat-ablate/SKILL.md) | Explicit-only | ตรวจวัดและตัดทอนไฟล์คำสั่งเอเจนต์ (`AGENTS.md`, rules, skills) ให้เป็นตัวบังคับเชิงกลด้วย `ablate_audit.py` และ blinded 3-arm ablation |
 
 #### Ship & Learn (ส่งมอบและเรียนรู้)
 
@@ -237,12 +238,10 @@ Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภา
 
 | Playbook | สำหรับ |
 | --- | --- |
-| [Investigation](skills/patpat-loop/playbooks/investigation.md) | การอธิบายแบบอ่านอย่างเดียว: ทำงานอย่างไร อยู่ที่ไหน ใครเป็นเจ้าของ |
+| [Investigation](skills/patpat-loop/playbooks/investigation.md) | การอธิบายแบบอ่านอย่างเดียว: ทำงานอย่างไร อยู่ที่ไหน ใครเป็นเจ้าของ รวมถึงการตรวจ runtime & trace forensics |
 | [Rationale forensics](skills/patpat-loop/playbooks/rationale-forensics.md) | ทำไมโค้ดจึงมีรูปแบบปัจจุบัน ยึดจากโค้ดจริงก่อน |
 | [Defect](skills/patpat-loop/playbooks/defect.md) | สร้างข้อผิดพลาดซ้ำ พิสูจน์สาเหตุที่แท้จริง แก้ไขด้วยหลักฐานรันไทม์ |
 | [Regression first](skills/patpat-loop/playbooks/regression-first.md) | มีการทดสอบที่ทำงานเร็วและแน่นอน: เขียนเทสที่ล้มเหลวก่อน แล้วจึงเขียนโค้ดแก้ |
-| [Runtime forensics](skills/patpat-loop/playbooks/runtime-forensics.md) | อาการสด: memory leak, วนลูปไม่หยุด, การแสดงผลผิดพลาด |
-| [Trace forensics](skills/patpat-loop/playbooks/trace-forensics.md) | โปรไฟล์ที่บันทึกไว้ trace หรือ heap snapshot |
 | [Performance](skills/patpat-loop/playbooks/performance.md) | ความช้าที่วัดค่าได้เทียบกับเกณฑ์มาตรฐานเดิม |
 | [Metric hillclimb](skills/patpat-loop/playbooks/metric-hillclimb.md) | ปรับปรุงเมตริกตัวเดียวอย่างต่อเนื่อง โดยยอมรับผลลัพธ์ที่ดีขึ้นทีละก้าว |
 | [Blast radius](skills/patpat-loop/playbooks/blast-radius.md) | สิ่งที่การเปลี่ยนแปลงอาจส่งผลกระทบ พิสูจน์จริงแทนการคาดเดา |

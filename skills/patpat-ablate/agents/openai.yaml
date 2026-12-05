@@ -1,0 +1,7 @@
+interface:
+  display_name: "Patpat Ablate"
+  short_description: "Audit and ablate agent instruction files into deterministic enforcers"
+  default_prompt: "Use $patpat-ablate to audit agent instruction surfaces, measure always-on context bloat, and separate dead prose from enforceable rules."
+
+policy:
+  allow_implicit_invocation: false
