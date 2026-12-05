@@ -12,11 +12,11 @@ Before following this skill, apply the [skill state and mutation gate](../patpat
 
 Use this route only when the user explicitly requests a diagram, map, visual explainer, or shareable view. Deliver a self-contained HTML artifact with editable typed JSON and SVG, preserving stable IDs on refinements. Patpat owns the schema, renderer, layout, viewer, and output contract (never install Archify). See [design references](references/spec-contract.md#selected-design-references) and [third-party notices](references/THIRD_PARTY_NOTICES.md). Replace `<skill-root>` with the absolute directory containing this loaded `SKILL.md` before running scripts.
 
-Route rule-checking, state reachability, TLA+/TLC statecharts, or saved `patpat-model-check-receipt` visuals to [patpat-statechart](../patpat-statechart/SKILL.md). Reserve `docs/diagrams/` strictly for repository architecture and structural diagrams (never statechart verification runs). A TLC invariant violation marks a model state, not a lifecycle terminal or runtime defect proof.
+Route rule-checking, state reachability, TLA+/TLC statecharts, or saved `patpat-model-check-receipt` visuals to `patpat-statechart`. Reserve `docs/diagrams/` strictly for repository architecture and structural diagrams (never statechart verification runs). A TLC invariant violation marks a model state, not a lifecycle terminal or runtime defect proof.
 
 ## Scope and route
 
-Create diagrams only; route prose explanations to [patpat-inspect](../patpat-inspect/SKILL.md), downstream risk to [patpat-impact](../patpat-impact/SKILL.md), and code edits to engineering skills.
+Create diagrams only; route prose explanations to `patpat-inspect`, downstream risk to `patpat-impact`, and code edits to engineering skills.
 
 | Type | Use for |
 | --- | --- |

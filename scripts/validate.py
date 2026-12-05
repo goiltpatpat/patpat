@@ -89,6 +89,7 @@ ALLOWED_SKILL_POLICIES = {"mutating", "read-only", "support", "router"}
 SKILL_POLICIES = {
     "00-workspace-mapper": "mutating",
     "patpat": "router",
+    "patpat-ablate": "read-only",
     "patpat-architect": "read-only",
     "patpat-arena": "mutating",
     "patpat-automation": "mutating",
@@ -184,6 +185,10 @@ CICD_VERIFIER = Path("skills/patpat-ship/scripts/verify_cicd.py")
 AUTOMATION_VERIFIER = Path("skills/patpat-automation/scripts/verify_automation.py")
 AUTOMATION_VERIFY_COMMAND = (
     "python3 <loaded-skill-directory>/scripts/verify_automation.py --root <workspace-root>"
+)
+ABLATE_VERIFIER = Path("skills/patpat-ablate/scripts/ablate_audit.py")
+ABLATE_VERIFY_COMMAND = (
+    "python3 <loaded-skill-directory>/scripts/ablate_audit.py --root <workspace-root>"
 )
 FORMAL_VERIFY_COMMAND = (
     "python3 skills/patpat-run/scripts/check_assignment_model.py --pure-python"
@@ -814,6 +819,7 @@ def validate_skill_ontology(
             "workspace-map-current",
             "durable-constraint-recorded",
             "automation-pipeline-settled",
+            "instruction-surface-ablated",
         }
         for state in ontology.get("produces_state", []):
             if state in disallowed_generic_states and command in generic_commands:
@@ -834,6 +840,8 @@ def validate_skill_ontology(
             errors.append(f"{path}: formal verify verification_cmd must invoke --pure-python model checking")
         elif path.parent.name == "patpat-automation" and command != AUTOMATION_VERIFY_COMMAND:
             errors.append(f"{path}: automation verification_cmd must invoke its bundled verifier")
+        elif path.parent.name == "patpat-ablate" and command != ABLATE_VERIFY_COMMAND:
+            errors.append(f"{path}: ablate verification_cmd must invoke its bundled verifier")
     return ontology
 
 
@@ -868,6 +876,7 @@ def validate_workspace_mapper_resource(root: Path, errors: list[str]) -> None:
         (LEARN_VERIFIER, "correction ledger"),
         (CICD_VERIFIER, "cicd"),
         (AUTOMATION_VERIFIER, "automation"),
+        (ABLATE_VERIFIER, "ablate audit"),
     ):
         verifier = root / verifier_path
         if not verifier.is_file() or verifier.is_symlink():
@@ -3640,6 +3649,7 @@ def run_self_test(
         ("read-only GitHub PR stack discovery", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "discover_pr_stack.py"), "--self-test"]),
         ("CI/CD static workflow verifier", [sys.executable, str(root / "skills" / "patpat-ship" / "scripts" / "verify_cicd.py"), "--self-test"]),
         ("automation Safe Outputs verifier", [sys.executable, str(root / "skills" / "patpat-automation" / "scripts" / "verify_automation.py"), "--self-test"]),
+        ("instruction-surface ablation audit", [sys.executable, str(root / "skills" / "patpat-ablate" / "scripts" / "ablate_audit.py"), "--self-test"]),
         ("verify-ready check", [sys.executable, str(root / "scripts" / "verify_ready.py"), "--self-test"]),
     ]
 

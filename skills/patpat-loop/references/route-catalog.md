@@ -20,8 +20,7 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 | Analyze blast radius or downstream regressions | [`patpat-impact`](../../patpat-impact/SKILL.md) | [Blast radius](../playbooks/blast-radius.md) |
 | Fix a one-off latency, CPU, memory, or throughput regression | [`patpat-perf`](../../patpat-perf/SKILL.md) | [Performance](../playbooks/performance.md) |
 | Drive sustained improvement on one numeric metric | [`patpat-perf`](../../patpat-perf/SKILL.md) | [Metric hillclimb](../playbooks/metric-hillclimb.md) |
-| Diagnose a live leak, idle spin, or runtime glitch | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Runtime forensics](../playbooks/runtime-forensics.md) |
-| Analyze a captured profile, trace, or heap snapshot | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Trace forensics](../playbooks/trace-forensics.md) |
+| Diagnose a live leak, idle spin, or captured trace/profile/heap snapshot | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Investigation](../playbooks/investigation.md#runtime-and-trace-forensics) |
 | Execute one delegated implementation slice | [`patpat-engineer`](../../patpat-engineer/SKILL.md) | Direct |
 | Refactor without changing external behavior | [`patpat-change`](../../patpat-change/SKILL.md) | [Behavior-preserving refactor](../playbooks/behavior-preserving-refactor.md) |
 | Build a throwaway prototype to settle a design fork | [`patpat-change`](../../patpat-change/SKILL.md) | [Prototype](../playbooks/prototype.md) |
@@ -50,6 +49,7 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 | Sequence multi-phase work or multiple contracts | [`patpat-plan`](../../patpat-plan/SKILL.md) | [Bespoke workflow](../playbooks/bespoke-workflow.md) |
 | Install, update, remove, or validate Patpat on a host | [`patpat-setup`](../../patpat-setup/SKILL.md) | Direct |
 | Cut AI tropes and filler from docs, PRs, or diffs | [`patpat-unslop`](../../patpat-unslop/SKILL.md) | Direct |
+| Audit and ablate agent instruction files into deterministic enforcers | [`patpat-ablate`](../../patpat-ablate/SKILL.md) | Direct (read-only audit + blinded 3-arm ablation) |
 | Independent diff and evidence review (mandatory delivery gate) | [`patpat-review`](../../patpat-review/SKILL.md) | [Independent review](../playbooks/independent-review.md) |
 | Adversarial skeptical probe of logic, edge cases, and assumptions | [`patpat-interrogate`](../../patpat-interrogate/SKILL.md) | Direct (distinct from `patpat-review`) |
 

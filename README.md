@@ -31,7 +31,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | --- | --- |
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | One spine of judgment, safety, authority, and evidence rules that every route follows. |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | Decision paths for specific situations: a defect, a migration, a PR handoff, a performance regression, a session takeover. |
-| [Skills](#choose-a-skill) | 29 focused entry points, from read-only inspection to checked statecharts and delivery. |
+| [Skills](#choose-a-skill) | 30 focused entry points, from read-only inspection to checked statecharts and delivery. |
 | Evidence | Deterministic tools the agent can trust over its own summary: a durable-run state machine, plan/program/CI/automation validators (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 AST checks (`unslop_ast_check.py`), assignment fencing, TLA+/TLC and Lean 4 formal checks, and exact-head receipt-bound reports. |
 | Host adapters | Thin packaging for each host. They never redefine behavior or grant authority. |
 
@@ -167,7 +167,7 @@ REVIEW -> LEARN? -> propose and wait for approval -> approved edit -> VERIFY -> 
 The diagram and statechart skills work as a pair: a lifecycle diagram can seed a statechart with the same labels, and a broken rule returns to the diagram as a guided story that marks where the flow goes wrong.
 
 <details>
-<summary>All 29 skills (by workflow phase and invocation)</summary>
+<summary>All 30 skills (by workflow phase and invocation)</summary>
 
 Skills stay flat under [`skills/`](skills/) for host discovery. Every row below lists both its **workflow phase** and **invocation policy** (`Model-invoked` can load from plain-language prompts on supported hosts; `Explicit-only` sets `disable-model-invocation: true` and must be called by name).
 
@@ -211,6 +211,7 @@ Skills stay flat under [`skills/`](skills/) for host discovery. Every row below 
 | [`patpat-formal-verify`](skills/patpat-formal-verify/SKILL.md) | Explicit-only | Create or maintain a project-local formal verification suite for costly invariants. |
 | [`patpat-review`](skills/patpat-review/SKILL.md) | Explicit-only | Independently challenge an implementation, diff, and its evidence without editing. |
 | [`patpat-unslop`](skills/patpat-unslop/SKILL.md) | Explicit-only | Cut filler and superficial patterns from engineering docs, PR text, and diffs. |
+| [`patpat-ablate`](skills/patpat-ablate/SKILL.md) | Explicit-only | Audit and ablate agent instruction files into deterministic enforcers with `ablate_audit.py` and blinded 3-arm ablation. |
 
 #### Ship & Learn
 
@@ -237,12 +238,10 @@ Skills stay flat under [`skills/`](skills/) for host discovery. Every row below 
 
 | Playbook | For |
 | --- | --- |
-| [Investigation](skills/patpat-loop/playbooks/investigation.md) | Read-only explanation: how it works, where it lives, who owns it. |
+| [Investigation](skills/patpat-loop/playbooks/investigation.md) | Read-only explanation: how it works, where it lives, who owns it, plus live runtime & trace forensics. |
 | [Rationale forensics](skills/patpat-loop/playbooks/rationale-forensics.md) | Why code reached its current shape, code anchors first. |
 | [Defect](skills/patpat-loop/playbooks/defect.md) | Reproduce a failure, prove the root cause, fix it with runtime evidence. |
 | [Regression first](skills/patpat-loop/playbooks/regression-first.md) | A cheap deterministic test exists: write the failing check, then the fix. |
-| [Runtime forensics](skills/patpat-loop/playbooks/runtime-forensics.md) | A live symptom: leak, idle spin, glitch. |
-| [Trace forensics](skills/patpat-loop/playbooks/trace-forensics.md) | A captured profile, trace, or heap snapshot. |
 | [Performance](skills/patpat-loop/playbooks/performance.md) | Measured slowness against a comparable baseline. |
 | [Metric hillclimb](skills/patpat-loop/playbooks/metric-hillclimb.md) | Sustained improvement of one metric, one accepted win at a time. |
 | [Blast radius](skills/patpat-loop/playbooks/blast-radius.md) | What else a change could break, proven rather than asserted. |

@@ -337,6 +337,7 @@ def run_self_test(source: Path) -> None:
             raise StageError("self-test package changed skill files and resources")
         expected_manual_invocation_skills = {
             "00-workspace-mapper",
+            "patpat-ablate",
             "patpat-architect",
             "patpat-arena",
             "patpat-automation",
