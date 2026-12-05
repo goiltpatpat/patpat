@@ -24,6 +24,7 @@ Read [gameplay contract](principles/gameplay-contract.md), [player feedback](pri
 
 ## Keep the work Patpat-native
 
+- **Prove the 30-second core verb first**: make the core moment-to-moment loop feel responsive and readable in a playable slice before adding menus, meta-progression, or extra content. Keep feel/balance constants in one **data-driven tuning table** and decouple simulation ticks (`dt`-clamped, frame-rate independent) from rendering.
 - Inspect and change the user's target project. Never replace it with a throwaway or canary game to stand in for the requested work.
 - Detect and use the project's actual engine, version, launcher, input map, assets, and test conventions. Do not require a particular engine, CLI, MCP, plugin, agent role, or reference-image set.
 - Preserve the user's language and design intent. A request inspired by an existing game permits broad mechanic inspiration, not copying its code, identity, art, audio, levels, or presentation.
