@@ -38,4 +38,8 @@ Patpat's deterministic eval scripts are contract tests, not live-agent evidence.
 
 Convert a recurring failure into the smallest structural prevention: a boundary check, validator, playbook step, or principle. Do not add a rule for one unusual session. Do not edit a skill invisibly inside unrelated feature work.
 
+## Audit and ablate instruction surfaces
+
+Before adding always-on prose to `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, or host rules/skills, run [`patpat-ablate`](../../skills/patpat-ablate/SKILL.md) (`python3 skills/patpat-ablate/scripts/ablate_audit.py --root .`) to measure token weight and triage existing rules into **Delete** (restates code), **Enforce-then-Delete** (convert to a mechanical check and prove it catches a violation before removing prose), or **Keep-or-Defer** (irreducible judgment or explicit-only skill). For contested prose, use blinded 3-arm ablation (Full vs Domain-Only vs Minimal Root) with a pre-registered prune rule.
+
 Next: [Recipes and failure modes](./09-recipes-and-failure-modes.md).

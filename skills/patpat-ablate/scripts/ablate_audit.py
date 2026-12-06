@@ -32,6 +32,15 @@ RULE_DIR_GLOBS: tuple[tuple[str, str], ...] = (
     (".gemini/rules", "*.md"),
 )
 
+SKILL_DIR_ROOTS: tuple[str, ...] = (
+    "skills",
+    ".claude/skills",
+    ".agents/skills",
+    ".codex/skills",
+    ".cursor/skills",
+    ".gemini/skills",
+)
+
 DEFAULT_MAX_ROOT_LINES = 120
 DEFAULT_MAX_ROOT_BYTES = 24 * 1024
 DEFAULT_MAX_AMBIENT_SKILLS = 5
@@ -77,7 +86,7 @@ def _read_surface_bytes(
     findings: list[Finding],
 ) -> tuple[SurfaceRecord | None, str | None]:
     rel_path = file_path.relative_to(resolved_root).as_posix()
-    if file_path.is_symlink() and not _is_within_root(file_path, resolved_root):
+    if not _is_within_root(file_path, resolved_root):
         findings.append(
             Finding(
                 code="symlink_escape",
@@ -187,20 +196,32 @@ def scan_workspace(
                 surfaces.append(rec)
                 seen_paths.add(rec.path)
 
-    skills_dir = resolved_root / "skills"
-    if skills_dir.is_symlink() and not _is_within_root(skills_dir, resolved_root):
-        findings.append(
-            Finding(
-                code="symlink_escape",
-                severity="warn",
-                path="skills",
-                message="skills points outside workspace root; skipped",
+    ambient_skill_roots: list[str] = []
+    seen_skill_targets: set[Path] = set()
+    for rel_skill_root in SKILL_DIR_ROOTS:
+        skills_dir = resolved_root / rel_skill_root
+        if not (skills_dir.is_symlink() or skills_dir.is_dir()):
+            continue
+        if not _is_within_root(skills_dir, resolved_root):
+            findings.append(
+                Finding(
+                    code="symlink_escape",
+                    severity="warn",
+                    path=rel_skill_root,
+                    message=f"{rel_skill_root} points outside workspace root; skipped",
+                )
             )
-        )
-    elif skills_dir.is_dir():
+            continue
+        if not skills_dir.is_dir():
+            continue
         for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
             if not (skill_md.is_symlink() or skill_md.is_file()):
                 continue
+            if _is_within_root(skill_md, resolved_root):
+                canonical_skill = skill_md.resolve(strict=True)
+                if canonical_skill in seen_skill_targets:
+                    continue
+                seen_skill_targets.add(canonical_skill)
             rec, text = _read_surface_bytes(resolved_root, skill_md, "ambient_skill", findings)
             if rec is None or text is None:
                 continue
@@ -213,6 +234,8 @@ def scan_workspace(
                     est_tokens=rec.est_tokens,
                     is_symlink=rec.is_symlink,
                 )
+            elif rel_skill_root not in ambient_skill_roots:
+                ambient_skill_roots.append(rel_skill_root)
             surfaces.append(rec)
             seen_paths.add(rec.path)
 
@@ -264,13 +287,17 @@ def scan_workspace(
     ambient_skills = [s for s in surfaces if s.category == "ambient_skill"]
     explicit_skills = [s for s in surfaces if s.category == "explicit_skill"]
     if len(ambient_skills) > max_ambient_skills:
+        ambient_path = ambient_skill_roots[0] if ambient_skill_roots else "skills"
+        roots_detail = (
+            f" across {', '.join(ambient_skill_roots)}" if len(ambient_skill_roots) > 1 else ""
+        )
         findings.append(
             Finding(
                 code="high_ambient_skills",
                 severity="warn",
-                path="skills",
+                path=ambient_path,
                 message=(
-                    f"{len(ambient_skills)} model-invoked skills exceed threshold "
+                    f"{len(ambient_skills)} model-invoked skills{roots_detail} exceed threshold "
                     f"{max_ambient_skills}; add disable-model-invocation: true to explicit workflows"
                 ),
             )
@@ -447,23 +474,73 @@ def self_test() -> int:
             else:
                 raise AssertionError(f"invalid threshold accepted: {bad_kwargs}")
 
-        # 8. Symlink containment: in-repo symlink allowed, escaping symlink blocked.
+        # 8. Multi-host dot-directory skills (.claude/skills, .agents/skills, .cursor/skills, .gemini/skills).
+        dot_repo = base / "dot-skills"
+        (dot_repo / ".claude" / "skills" / "a1").mkdir(parents=True)
+        (dot_repo / ".claude" / "skills" / "a1" / "SKILL.md").write_text(
+            "---\nname: a1\n---\n# Ambient 1\n", encoding="utf-8"
+        )
+        (dot_repo / ".agents" / "skills" / "a2").mkdir(parents=True)
+        (dot_repo / ".agents" / "skills" / "a2" / "SKILL.md").write_text(
+            "---\nname: a2\n---\n# Ambient 2\n", encoding="utf-8"
+        )
+        (dot_repo / ".gemini" / "skills" / "e1").mkdir(parents=True)
+        (dot_repo / ".gemini" / "skills" / "e1" / "SKILL.md").write_text(
+            "---\nname: e1\ndisable-model-invocation: true\n---\n# Explicit 1\n", encoding="utf-8"
+        )
+        r_dot = scan_workspace(dot_repo, max_ambient_skills=1)
+        dot_paths = {s["path"] for s in r_dot["surfaces"]}
+        if r_dot["summary"]["ambient_skill_count"] != 2 or r_dot["summary"]["explicit_skill_count"] != 1:
+            raise AssertionError(f"dot-dir skill counts wrong: {r_dot['summary']}")
+        if ".claude/skills/a1/SKILL.md" not in dot_paths or ".gemini/skills/e1/SKILL.md" not in dot_paths:
+            raise AssertionError(f"missing dot-dir skill paths: {dot_paths}")
+        high_amb = [f for f in r_dot["findings"] if f["code"] == "high_ambient_skills"]
+        if not high_amb:
+            raise AssertionError(f"expected high_ambient_skills for dot-dir skills, got {r_dot['findings']}")
+        if high_amb[0]["path"] != ".claude/skills" or ".agents/skills" not in high_amb[0]["message"]:
+            raise AssertionError(f"unexpected high_ambient_skills anchor/message: {high_amb[0]}")
+
+        # 9. Symlink containment & in-repo deduplication (root, dot-skill dir, and skill subdir).
         if os.name != "nt":
             outside = base / "outside-secret.txt"
             outside.write_text("top-secret-outside-root\n", encoding="utf-8")
+            outside_dir = base / "outside-skills"
+            (outside_dir / "leak").mkdir(parents=True)
+            (outside_dir / "leak" / "SKILL.md").write_text("---\nname: leak\n---\n", encoding="utf-8")
             sym_repo = base / "sym"
             sym_repo.mkdir()
             (sym_repo / "AGENTS.md").write_text("# Root\n", encoding="utf-8")
             (sym_repo / "CLAUDE.md").symlink_to(sym_repo / "AGENTS.md")
             (sym_repo / "GEMINI.md").symlink_to(outside)
+            (sym_repo / "skills" / "shared").mkdir(parents=True)
+            (sym_repo / "skills" / "shared" / "SKILL.md").write_text("---\nname: shared\n---\n", encoding="utf-8")
+            (sym_repo / ".claude").mkdir()
+            (sym_repo / ".claude" / "skills").symlink_to(outside_dir)
+            (sym_repo / ".agents" / "skills").mkdir(parents=True)
+            (sym_repo / ".agents" / "skills" / "evil").symlink_to(outside_dir / "leak")
+            (sym_repo / ".gemini").mkdir()
+            (sym_repo / ".gemini" / "skills").symlink_to(sym_repo / "skills")
             r_sym = scan_workspace(sym_repo)
             sym_paths = {s["path"] for s in r_sym["surfaces"]}
             sym_finding_codes = {f["code"] for f in r_sym["findings"]}
+            sym_escape_paths = {f["path"] for f in r_sym["findings"] if f["code"] == "symlink_escape"}
             if "CLAUDE.md" not in sym_paths:
                 raise AssertionError(f"in-repo symlink should be scanned, got {sym_paths}")
             if "GEMINI.md" in sym_paths or "symlink_escape" not in sym_finding_codes:
                 raise AssertionError(
                     f"escaping symlink was not blocked: surfaces={sym_paths}, findings={r_sym['findings']}"
+                )
+            if ".claude/skills" not in sym_escape_paths or ".claude/skills/leak/SKILL.md" in sym_paths:
+                raise AssertionError(
+                    f"escaping dot-skill dir symlink was not blocked: surfaces={sym_paths}, findings={r_sym['findings']}"
+                )
+            if ".agents/skills/evil/SKILL.md" not in sym_escape_paths or ".agents/skills/evil/SKILL.md" in sym_paths:
+                raise AssertionError(
+                    f"escaping skill subdir symlink was not blocked: surfaces={sym_paths}, findings={r_sym['findings']}"
+                )
+            if r_sym["summary"]["ambient_skill_count"] != 1:
+                raise AssertionError(
+                    f"in-repo symlinked skill dir was double-counted: {r_sym['summary']}, surfaces={sym_paths}"
                 )
 
     print("ablate_audit self-test: ok")
