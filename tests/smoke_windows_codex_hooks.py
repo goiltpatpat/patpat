@@ -32,9 +32,15 @@ def main() -> int:
     antigravity_manifest = json.loads(
         (source / "hooks.json").read_text(encoding="utf-8")
     )
-    if antigravity_manifest != {}:
+    if (
+        not isinstance(antigravity_manifest, dict)
+        or set(antigravity_manifest.keys()) != {"patpat-safety-guard"}
+        or not isinstance(antigravity_manifest.get("patpat-safety-guard"), dict)
+        or set(antigravity_manifest["patpat-safety-guard"].keys()) - {"enabled"} != {"PreToolUse"}
+        or antigravity_manifest["patpat-safety-guard"].get("enabled", True) is not True
+    ):
         raise SmokeError(
-            "Antigravity root hooks must remain empty until a native hook adapter is verified"
+            "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
         )
     manifest = json.loads(source_manifest.read_text(encoding="utf-8"))
     windows_commands: list[str] = []

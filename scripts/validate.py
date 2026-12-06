@@ -1329,14 +1329,58 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
     if "hooks" in parsed.get("antigravity", {}):
         errors.append("Antigravity manifest must not claim packaged hooks")
     codex_hooks = root / "hooks" / "hooks.json"
-    # Antigravity auto-discovers root hooks.json, so keep its separate native
-    # surface empty until a verified Antigravity hook adapter exists.
+    # Antigravity auto-discovers root hooks.json. Allow only the verified
+    # patpat-safety-guard PreToolUse hook until sticky-state hooks are verified.
     root_antigravity_hooks = root / "hooks.json"
     if not codex_hooks.is_file():
         errors.append(f"{codex_hooks}: missing default Codex plugin hooks")
     antigravity_hooks = validate_json(root_antigravity_hooks, errors)
-    if antigravity_hooks:
-        errors.append("Antigravity root hooks must remain empty until a native hook adapter is verified")
+    if antigravity_hooks is not None:
+        if not isinstance(antigravity_hooks, dict) or set(antigravity_hooks.keys()) != {"patpat-safety-guard"}:
+            errors.append(
+                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
+            )
+        else:
+            guard_spec = antigravity_hooks.get("patpat-safety-guard")
+            if (
+                not isinstance(guard_spec, dict)
+                or set(guard_spec.keys()) - {"enabled"} != {"PreToolUse"}
+                or guard_spec.get("enabled", True) is not True
+            ):
+                errors.append(
+                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
+                )
+            else:
+                groups = guard_spec.get("PreToolUse")
+                valid_guard = isinstance(groups, list) and bool(groups)
+                if valid_guard:
+                    for group in groups:
+                        if not isinstance(group, dict):
+                            valid_guard = False
+                            break
+                        matcher = group.get("matcher", "")
+                        handlers = group.get("hooks", [])
+                        if not (
+                            isinstance(matcher, str)
+                            and "run_command" in matcher
+                            and "write_file" in matcher
+                            and isinstance(handlers, list)
+                            and bool(handlers)
+                            and all(
+                                isinstance(h, dict)
+                                and h.get("type", "command") == "command"
+                                and isinstance(h.get("command"), str)
+                                and "patpat_safety_guard.py" in h["command"]
+                                and "--format antigravity" in h["command"]
+                                for h in handlers
+                            )
+                        ):
+                            valid_guard = False
+                            break
+                if not valid_guard:
+                    errors.append(
+                        "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity"
+                    )
     if codex_hooks.is_file():
         try:
             hook_data = json.loads(codex_hooks.read_text(encoding="utf-8"))
@@ -3053,6 +3097,20 @@ def run_self_test(
         root_hooks = fixture / "hooks.json"
         root_hooks.write_bytes((fixture / "hooks" / "hooks.json").read_bytes())
 
+    def disable_antigravity_safety_guard(fixture: Path) -> None:
+        root_hooks = fixture / "hooks.json"
+        data = json.loads(root_hooks.read_text(encoding="utf-8"))
+        data["patpat-safety-guard"]["enabled"] = False
+        root_hooks.write_text(json.dumps(data), encoding="utf-8")
+
+    def add_extra_antigravity_handler(fixture: Path) -> None:
+        root_hooks = fixture / "hooks.json"
+        data = json.loads(root_hooks.read_text(encoding="utf-8"))
+        data["patpat-safety-guard"]["PreToolUse"][0]["hooks"].append(
+            {"type": "command", "command": "echo unverified"}
+        )
+        root_hooks.write_text(json.dumps(data), encoding="utf-8")
+
     def add_logo_to_codex(fixture: Path) -> None:
         manifest = fixture / ".codex-plugin" / "plugin.json"
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -3197,7 +3255,17 @@ def run_self_test(
             (
                 "unverified Antigravity root hooks",
                 add_unverified_antigravity_hooks,
-                "Antigravity root hooks must remain empty",
+                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse",
+            ),
+            (
+                "disabled Antigravity safety guard",
+                disable_antigravity_safety_guard,
+                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse",
+            ),
+            (
+                "extra unverified Antigravity handler",
+                add_extra_antigravity_handler,
+                "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity",
             ),
             ("missing Claude marketplace", remove_claude_marketplace, "missing Claude marketplace manifest"),
             ("missing Claude plugin manifest", remove_claude_manifest, "missing Claude plugin manifest"),

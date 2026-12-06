@@ -1,1 +1,16 @@
-{}
+{
+  "patpat-safety-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/scripts/patpat_safety_guard.py --format antigravity",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
