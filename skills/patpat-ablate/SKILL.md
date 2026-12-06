@@ -19,7 +19,7 @@ Read [proof over proxy](../patpat-loop/principles/proof-over-proxy.md) and [lear
 ## Workflow
 
 1. **Mechanical Inventory & Claim-Level Triage**
-   - Run `python3 <loaded-skill-directory>/scripts/ablate_audit.py --root <workspace-root>` (or `--json` for structured output) to measure every instruction surface (`bytes`, `lines`, `~tokens`, ambient vs explicit skill counts) and flag always-on root bloat (`> 120` lines or `> 24 KB`), duplicate root files, and excessive ambient skills.
+   - Run `python3 <loaded-skill-directory>/scripts/ablate_audit.py --root <workspace-root>` (or `--json` for structured output) to measure every instruction surface (`bytes`, `lines`, `~tokens`, ambient vs explicit skill counts across `skills/`, `.claude/skills/`, `.agents/skills/`, `.codex/skills/`, `.cursor/skills/`, and `.gemini/skills/`) and flag always-on root bloat (`> 120` lines or `> 24 KB`), duplicate root files, and excessive ambient skills.
    - Classify each rule or paragraph in the target instruction files into one of three buckets:
      - **Restates the codebase** (directory trees, architecture summaries, duplicated CLI flags, obvious conventions) -> **Delete** (point to live code, tests, or `00-workspace-mapper`).
      - **Mechanically enforceable** (naming, imports, schemas, boundary invariants, lint/format, attribution, CI rules) -> **Enforce then Delete** (convert to a compiler/type guard, linter, validator, test, or hook via `patpat-learn`).

@@ -6,7 +6,13 @@ Verification asks whether the intended claim holds. Review asks what the impleme
 
 The reviewer reads the request, diff, affected contracts, and evidence. It tries to falsify correctness, regression safety, security, performance, and side-effect claims without editing the implementation.
 
-Useful findings state:
+Match reviewer isolation to blast radius ([Risk-tiered review depth](../../skills/patpat-loop/playbooks/independent-review.md#risk-tiered-review-depth)):
+
+- **Tier 0 (Verify only):** clear, bounded, reversible local edits with no delivery intent, high-risk surface, or durable-run `LEARN`/`REPORT` stop at `patpat-verify`.
+- **Tier 1 (Standard delivery):** small-to-medium bounded PRs (`Door: two-way`, `< 4` files, `< 250` changed lines, no high-risk surface) use **1** fresh read-only reviewer running Spec Fidelity and Standards Compliance serially.
+- **Tier 2 (High-risk / Dual-Axis):** any `Door: one-way`, auth/security/billing/permissions/secrets/crypto, schema migration, concurrency/state machine, `>= 4` files or `>= 250` changed lines, new executable script/verifier, durable-run `LEARN`/`REPORT` or release, or explicit user request splits across **2 parallel fresh (non-forked)** read-only reviewers verified with `verify_review.py --require-isolated-axes`.
+
+Before emitting any `blocker` or `high` finding, reviewers run a **falsification filter** against live reachability and existing guards to drop unverified speculation. Useful findings state:
 
 - the concrete failure;
 - the code or evidence anchor;
