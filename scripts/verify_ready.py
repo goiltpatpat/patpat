@@ -108,8 +108,28 @@ def check_hook_status(hook_root: Path, active_host: str | None = None) -> dict[s
             root_hooks_active = isinstance(parsed_root, dict) and bool(parsed_root)
         except (OSError, json.JSONDecodeError):
             root_hooks_active = False
-    if active_host in {"antigravity", "cursor"}:
-        if root_hooks_active and has_script:
+    if active_host == "antigravity":
+        if root_hooks_active and safety_script.is_file():
+            status = "configured"
+            note = "hooks: PreToolUse guard configured; sticky hooks absent -> current-turn-only"
+        elif has_config and has_script:
+            status = "degraded"
+            note = "hooks: absent -> current-turn-only, prose P1"
+        else:
+            status = "none"
+            note = "hooks: absent -> current-turn-only, prose P1"
+        config_present = root_hooks_config.is_file()
+    elif active_host == "cursor":
+        cursor_manifest = hook_root / ".cursor-plugin" / "plugin.json"
+        cursor_hooks_active = False
+        if cursor_manifest.is_file():
+            try:
+                parsed_cursor = json.loads(cursor_manifest.read_text(encoding="utf-8"))
+                cursor_hooks = parsed_cursor.get("hooks", {}).get("hooks") if isinstance(parsed_cursor, dict) else None
+                cursor_hooks_active = isinstance(cursor_hooks, dict) and bool(cursor_hooks)
+            except (OSError, json.JSONDecodeError, AttributeError):
+                cursor_hooks_active = False
+        if cursor_hooks_active and has_script:
             status = "configured"
             note = None
         elif has_config and has_script:
@@ -118,12 +138,14 @@ def check_hook_status(hook_root: Path, active_host: str | None = None) -> dict[s
         else:
             status = "none"
             note = "hooks: absent -> current-turn-only, prose P1"
+        config_present = has_config
     else:
         status = "configured" if has_config and has_script else "none"
         note = None
+        config_present = has_config
     return {
         "status": status,
-        "config_present": has_config,
+        "config_present": config_present,
         "script_present": has_script,
         "note": note,
     }
@@ -253,8 +275,16 @@ def run_self_test(root: Path) -> int:
     if hooks["status"] not in {"configured", "degraded", "none"}:
         raise AssertionError(f"unexpected hook status: {hooks['status']}")
     agy_hooks = check_hook_status(root, active_host="antigravity")
-    if agy_hooks["status"] != "degraded" or not agy_hooks.get("note"):
-        raise AssertionError(f"expected degraded hook status for antigravity with empty root hooks.json, got: {agy_hooks}")
+    if (
+        agy_hooks["status"] != "configured"
+        or not agy_hooks.get("config_present")
+        or not agy_hooks.get("script_present")
+        or "current-turn-only" not in str(agy_hooks.get("note", ""))
+    ):
+        raise AssertionError(f"expected configured PreToolUse hook status for antigravity, got: {agy_hooks}")
+    cursor_hooks = check_hook_status(root, active_host="cursor")
+    if cursor_hooks["status"] != "degraded" or not cursor_hooks.get("note"):
+        raise AssertionError(f"expected degraded hook status for cursor with disabled manifest hooks, got: {cursor_hooks}")
 
     routes = check_core_routes(skills_dir)
     if not routes["all_present"]:
@@ -278,6 +308,16 @@ def run_self_test(root: Path) -> int:
             src = root / "skills" / skill_name
             if src.is_dir():
                 shutil.copytree(src, temp_skills / skill_name)
+
+        empty_agy_root = temp_path / "empty-agy-hooks"
+        (empty_agy_root / "hooks" / "scripts").mkdir(parents=True)
+        (empty_agy_root / "hooks.json").write_text("{}\n", encoding="utf-8")
+        (empty_agy_root / "hooks" / "hooks.json").write_text('{"hooks": {}}\n', encoding="utf-8")
+        (empty_agy_root / "hooks" / "scripts" / "patpat_loop_state.py").write_text("# stub\n", encoding="utf-8")
+        (empty_agy_root / "hooks" / "scripts" / "patpat_safety_guard.py").write_text("# stub\n", encoding="utf-8")
+        empty_agy_hooks = check_hook_status(empty_agy_root, active_host="antigravity")
+        if empty_agy_hooks["status"] != "degraded" or not empty_agy_hooks.get("note"):
+            raise AssertionError(f"expected degraded hook status for empty root hooks.json, got: {empty_agy_hooks}")
 
         trimmed_routes = check_core_routes(temp_skills)
         if not trimmed_routes["all_present"]:

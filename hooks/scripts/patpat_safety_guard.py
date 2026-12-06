@@ -34,8 +34,9 @@ PLUGIN_CACHE_PATH = re.compile(
     r"(?:^|/)(?:plugins/cache|\.claude/plugins/cache|\.cursor/plugins|\.gemini/config/plugins)(?:/|$)"
 )
 
-PATH_KEYS = ("file_path", "path", "target_file", "TargetFile", "AbsolutePath", "notebook_path")
+PATH_KEYS = ("file_path", "path", "Path", "target_file", "TargetFile", "AbsolutePath", "notebook_path")
 OVERSIZED_TOOL_NAME = re.compile(r'"(?:tool_name|toolName)"\s*:\s*"([^"\r\n]{1,128})"')
+OVERSIZED_AGY_TOOL_NAME = re.compile(r'"toolCall"\s*:\s*\{[^{}]{0,256}"name"\s*:\s*"([^"\r\n]{1,128})"')
 OVERSIZED_PATH_FIELD = re.compile(
     r'"(?:' + "|".join(PATH_KEYS) + r')"\s*:\s*"([^"\r\n]{1,4096})"'
 )
@@ -789,25 +790,44 @@ def evaluate_bash_command(command: str) -> str | None:
 
 def extract_tool_name(payload: MappingLike) -> str:
     raw = payload.get("tool_name") or payload.get("toolName") or ""
+    if not raw:
+        tool_call = payload.get("toolCall")
+        if isinstance(tool_call, dict):
+            raw = tool_call.get("name") or ""
     return raw.strip().lower() if isinstance(raw, str) else ""
 
 
 def extract_command(payload: MappingLike) -> str | None:
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        args = tool_call.get("args")
+        if isinstance(args, dict):
+            for key in ("CommandLine", "command"):
+                cmd = args.get(key)
+                if isinstance(cmd, str) and cmd.strip():
+                    return cmd
     for container_key in ("tool_input", "input"):
         container = payload.get(container_key)
         if isinstance(container, dict):
-            cmd = container.get("command")
-            if isinstance(cmd, str) and cmd.strip():
-                return cmd
-    cmd = payload.get("command")
-    if isinstance(cmd, str) and cmd.strip():
-        return cmd
+            for key in ("command", "CommandLine"):
+                cmd = container.get(key)
+                if isinstance(cmd, str) and cmd.strip():
+                    return cmd
+    for key in ("command", "CommandLine"):
+        cmd = payload.get(key)
+        if isinstance(cmd, str) and cmd.strip():
+            return cmd
     return None
 
 
 def extract_file_paths(payload: MappingLike) -> list[str]:
     paths: list[str] = []
     containers: list[MappingLike] = []
+    tool_call = payload.get("toolCall")
+    if isinstance(tool_call, dict):
+        args = tool_call.get("args")
+        if isinstance(args, dict):
+            containers.append(args)
     for key in ("tool_input", "input"):
         container = payload.get(key)
         if isinstance(container, dict):
@@ -854,7 +874,7 @@ def evaluate_payload(payload: Any) -> tuple[int, str]:
     return 0, ""
 
 
-OVERSIZED_COMMAND_START = re.compile(r'"command"\s*:\s*"')
+OVERSIZED_COMMAND_START = re.compile(r'"(?:command|CommandLine)"\s*:\s*"')
 
 
 def _extract_oversized_command_prefixes(scanned: str) -> list[str]:
@@ -903,7 +923,12 @@ def _scan_oversized_payload(raw_prefix: str, stream: io.TextIOBase) -> tuple[int
     """Scan oversized (>MAX_STDIN_BYTES) payloads up to MAX_OVERSIZED_SCAN_BYTES."""
     remaining = MAX_OVERSIZED_SCAN_BYTES - len(raw_prefix)
     scanned = raw_prefix + (stream.read(remaining) if remaining > 0 else "")
-    tool_match = OVERSIZED_TOOL_NAME.search(scanned[:4096]) or OVERSIZED_TOOL_NAME.search(scanned[-4096:])
+    tool_match = (
+        OVERSIZED_TOOL_NAME.search(scanned[:4096])
+        or OVERSIZED_TOOL_NAME.search(scanned[-4096:])
+        or OVERSIZED_AGY_TOOL_NAME.search(scanned[:4096])
+        or OVERSIZED_AGY_TOOL_NAME.search(scanned[-4096:])
+    )
     tool_name = tool_match.group(1).strip().lower() if tool_match else ""
     if tool_name and tool_name not in FILE_WRITE_TOOLS and tool_name not in BASH_TOOLS:
         return 0, ""
@@ -1070,6 +1095,15 @@ def self_test() -> int:
         ("git clean -f -enode_modules bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -f -enode_modules"}}), 2),
         ("git clean -f -e -n bypass blocked", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -f -e -n"}}), 2),
         ("git clean -nd dry-run passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "git clean -nd"}}), 0),
+        # Antigravity native PreToolUse toolCall payloads
+        ("Antigravity run_command git push -f blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t1", "name": "run_command", "args": {"CommandLine": "git push -f origin main"}}}), 2),
+        ("Antigravity run_command git commit --no-verify blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t2", "name": "run_command", "args": {"CommandLine": "git commit --no-verify -m fix"}}}), 2),
+        ("Antigravity run_command P1 attribution blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t3", "name": "run_command", "args": {"CommandLine": "git commit -m 'fix\\n\\nCo-Authored-By: Claude <noreply@anthropic.com>'"}}}), 2),
+        ("Antigravity run_command git status passes", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t4", "name": "run_command", "args": {"CommandLine": "git status"}}}), 0),
+        ("Antigravity write_file plugin cache blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t5", "name": "write_file", "args": {"Path": "/home/u/.gemini/config/plugins/patpat/SKILL.md", "Content": "x"}}}), 2),
+        ("Antigravity edit_file repo path passes", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t6", "name": "edit_file", "args": {"Path": "/repo/src/app.py"}}}), 0),
+        ("Antigravity oversized write_file plugin cache blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t7", "name": "write_file", "args": {"Content": big_content, "Path": "/home/u/.gemini/config/plugins/patpat/SKILL.md"}}}), 2),
+        ("Antigravity oversized run_command git push -f blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t8", "name": "run_command", "args": {"CommandLine": f"echo {big_content} && git push -f origin main"}}}), 2),
     ]
     failed: list[str] = []
     for name, raw_input, expected_code in cases:
@@ -1078,6 +1112,14 @@ def self_test() -> int:
             failed.append(f"{name}: expected exit {expected_code}, got {code} ({message!r})")
         elif expected_code == 2 and "Patpat safety guard" not in message:
             failed.append(f"{name}: missing guard message on block")
+
+    # Verify Antigravity JSON response formatting
+    agy_allow = format_antigravity_response(0, "")
+    if agy_allow != {"decision": "allow"}:
+        failed.append(f"Antigravity allow format mismatch: {agy_allow!r}")
+    agy_deny = format_antigravity_response(2, "Blocked by Patpat safety guard: test")
+    if agy_deny.get("decision") != "deny" or "Patpat safety guard" not in str(agy_deny.get("reason", "")):
+        failed.append(f"Antigravity deny format mismatch: {agy_deny!r}")
 
     # P1 parity self-test against scripts/check_attribution.py
     check_attr = Path(__file__).resolve().parents[2] / "scripts" / "check_attribution.py"
@@ -1099,9 +1141,21 @@ def self_test() -> int:
     return 0
 
 
+def format_antigravity_response(code: int, message: str) -> dict[str, str]:
+    if code == 2:
+        return {"decision": "deny", "reason": message}
+    return {"decision": "allow"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--format",
+        choices=("generic", "antigravity"),
+        default="generic",
+        help="Output protocol: generic (exit 2 + stderr) or antigravity (stdout JSON decision).",
+    )
     args = parser.parse_args(argv)
     if args.self_test:
         return self_test()
@@ -1111,6 +1165,9 @@ def main(argv: list[str] | None = None) -> int:
         else sys.stdin
     )
     code, message = handle_stream(stream)
+    if args.format == "antigravity":
+        print(json.dumps(format_antigravity_response(code, message)))
+        return 0
     if message:
         print(message, file=sys.stderr)
     return code
