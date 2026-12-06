@@ -34,13 +34,16 @@ def main() -> int:
     )
     if (
         not isinstance(antigravity_manifest, dict)
-        or set(antigravity_manifest.keys()) != {"patpat-safety-guard"}
+        or set(antigravity_manifest.keys()) != {"patpat-safety-guard", "patpat-loop-state"}
         or not isinstance(antigravity_manifest.get("patpat-safety-guard"), dict)
         or set(antigravity_manifest["patpat-safety-guard"].keys()) - {"enabled"} != {"PreToolUse"}
         or antigravity_manifest["patpat-safety-guard"].get("enabled", True) is not True
+        or not isinstance(antigravity_manifest.get("patpat-loop-state"), dict)
+        or set(antigravity_manifest["patpat-loop-state"].keys()) - {"enabled"} != {"PreInvocation"}
+        or antigravity_manifest["patpat-loop-state"].get("enabled", True) is not True
     ):
         raise SmokeError(
-            "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
+            "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
         )
     manifest = json.loads(source_manifest.read_text(encoding="utf-8"))
     windows_commands: list[str] = []

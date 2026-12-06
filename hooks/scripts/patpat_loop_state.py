@@ -69,7 +69,8 @@ STICKY_CONTEXT = (
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
-    "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and a stated rollback."
+    "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and a stated rollback. "
+    "Compose specialist skills on trigger (perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect)."
 )
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
@@ -296,26 +297,38 @@ def normalize_event(payload: dict[str, Any]) -> str:
         "userpromptsubmit": "UserPromptSubmit",
         "beforesubmitprompt": "UserPromptSubmit",
         "beforeSubmitPrompt": "UserPromptSubmit",
+        "preinvocation": "PreInvocation",
     }
     return aliases.get(raw.replace("_", "").lower(), raw)
 
 
 def extract_session_id(payload: dict[str, Any]) -> object:
-    return payload.get("session_id") or payload.get("sessionId") or payload.get("conversation_id")
+    return (
+        payload.get("session_id")
+        or payload.get("sessionId")
+        or payload.get("conversation_id")
+        or payload.get("conversationId")
+    )
 
 
 def extract_cwd(payload: dict[str, Any]) -> object:
     cwd = payload.get("cwd") or payload.get("workspace_root")
-    if isinstance(cwd, str):
+    if isinstance(cwd, str) and cwd:
         return cwd
-    roots = payload.get("workspace_roots")
-    if isinstance(roots, list) and roots and isinstance(roots[0], str):
-        return roots[0]
+    for key in ("workspace_roots", "workspacePaths"):
+        roots = payload.get(key)
+        if isinstance(roots, list) and roots and isinstance(roots[0], str) and roots[0]:
+            return roots[0]
     return None
 
 
 def extract_prompt(payload: dict[str, Any]) -> object:
-    prompt = payload.get("prompt") or payload.get("prompt_text") or payload.get("user_prompt")
+    prompt = (
+        payload.get("prompt")
+        or payload.get("prompt_text")
+        or payload.get("user_prompt")
+        or payload.get("lastUserInput")
+    )
     if isinstance(prompt, str):
         return prompt
     message = payload.get("prompt")
@@ -530,7 +543,14 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             return None
         _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), event, str(current.get("createdAt")))
         return context_output(event, STICKY_CONTEXT)
-    if event != "UserPromptSubmit":
+    if event == "PreInvocation":
+        inv_num = payload.get("invocationNum")
+        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 1:
+            return None
+        persisted_event = "UserPromptSubmit"
+    elif event == "UserPromptSubmit":
+        persisted_event = event
+    else:
         return None
     action = classify_prompt(extract_prompt(payload))
     if action == "disable":
@@ -542,7 +562,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             return None
         collect_expired(plugin_data, now_ms, ttl_ms)
         current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
-        _refresh_state(targets, fingerprint, binding, secrets.token_hex(32), _monotonic_now_ms(current, now_ms), event, None if not current else str(current.get("createdAt")))
+        _refresh_state(targets, fingerprint, binding, secrets.token_hex(32), _monotonic_now_ms(current, now_ms), persisted_event, None if not current else str(current.get("createdAt")))
         return context_output(
             event,
             "Patpat sticky receipt: trusted session hook persisted /patpat. "
@@ -552,7 +572,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
     current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
     if not current:
         return None
-    _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), event, str(current.get("createdAt")))
+    _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), persisted_event, str(current.get("createdAt")))
     return context_output(event, STICKY_CONTEXT)
 
 
@@ -596,14 +616,50 @@ def decode_payload(raw: bytes) -> dict[str, Any] | None:
     return payload if isinstance(payload, dict) else None
 
 
-def main() -> int:
-    if "--self-test" in sys.argv:
+def format_antigravity_output(output: dict[str, Any] | None) -> dict[str, Any]:
+    if not output:
+        return {}
+    text = output.get("additional_context")
+    if not isinstance(text, str) or not text:
+        return {}
+    return {
+        "injectSteps": [
+            {
+                "systemMessage": {
+                    "systemMessage": text,
+                }
+            }
+        ]
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument(
+        "--format",
+        choices=("generic", "antigravity"),
+        default="generic",
+        help="Output protocol: generic (additional_context/hookSpecificOutput) or antigravity (injectSteps).",
+    )
+    args = parser.parse_args(argv)
+    if args.self_test:
         run_self_test()
         return 0
+    antigravity_mode = args.format == "antigravity"
     payload = decode_payload(sys.stdin.buffer.read(MAX_STDIN_BYTES + 1))
     if payload is None:
+        if antigravity_mode:
+            sys.stdout.write("{}\n")
+            return 0
         raise ValueError("hook stdin must contain a UTF-8 JSON object within the size limit")
     output = handle_hook(payload)
+    if antigravity_mode:
+        json.dump(format_antigravity_output(output), sys.stdout)
+        sys.stdout.write("\n")
+        return 0
     if output:
         json.dump(output, sys.stdout)
         sys.stdout.write("\n")

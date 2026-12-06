@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -486,6 +487,74 @@ def run_self_test(hook: Any | None = None) -> None:
             raise AssertionError("backward clock skew exceeding tolerance was trusted")
         if skew_targets["state"].exists() or skew_targets["receipt"].exists():
             raise AssertionError("excessive backward clock skew state was not cleared")
+
+        # Antigravity PreInvocation sticky lifecycle + anti-spam skip on invocationNum > 1
+        agy_base = {
+            "hookEventName": "PreInvocation",
+            "conversationId": "agy-conv-1",
+            "workspacePaths": [str(Path(directory) / "agy-proj")],
+        }
+        agy_act = m.handle_hook(
+            {**agy_base, "invocationNum": 1, "lastUserInput": "/patpat fix Oriel perf"},
+            plugin_data=plugin_data,
+            now_ms=300_000,
+        )
+        agy_act_fmt = m.format_antigravity_output(agy_act)
+        if not agy_act_fmt.get("injectSteps") or "sticky receipt" not in json.dumps(agy_act_fmt):
+            raise AssertionError(f"Antigravity PreInvocation activation failed: {agy_act_fmt!r}")
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 2, "lastUserInput": "/patpat fix Oriel perf"},
+            plugin_data=plugin_data,
+            now_ms=300_500,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation must skip mid-turn invocationNum > 1")
+        agy_next = m.handle_hook(
+            {**agy_base, "invocationNum": 1, "lastUserInput": "continue refactoring"},
+            plugin_data=plugin_data,
+            now_ms=301_000,
+        )
+        agy_next_fmt = m.format_antigravity_output(agy_next)
+        injected_text = agy_next_fmt["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if injected_text != m.STICKY_CONTEXT or "patpat-perf" not in injected_text:
+            raise AssertionError(f"Antigravity PreInvocation follow-up mismatch: {injected_text!r}")
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 1, "lastUserInput": "/patpat off"},
+            plugin_data=plugin_data,
+            now_ms=302_000,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation disable did not clear sticky state")
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 1, "lastUserInput": "after disable"},
+            plugin_data=plugin_data,
+            now_ms=303_000,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation stayed active after /patpat off")
+        if m.format_antigravity_output(None) != {}:
+            raise AssertionError("format_antigravity_output(None) must return empty dict")
+
+        # Subprocess CLI test for --format=antigravity (valid payload + fail-open invalid stdin)
+        script_path = Path(m.__file__).resolve()
+        cli_env = {**os.environ, "PLUGIN_DATA": plugin_data}
+        cli_ok = subprocess.run(
+            [sys.executable, str(script_path), "--format=antigravity"],
+            input=json.dumps({**agy_base, "conversationId": "agy-cli-1", "invocationNum": 1, "lastUserInput": "/patpat verify"}),
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_ok.returncode != 0 or "injectSteps" not in cli_ok.stdout:
+            raise AssertionError(f"CLI --format=antigravity activation failed: rc={cli_ok.returncode} out={cli_ok.stdout!r} err={cli_ok.stderr!r}")
+        cli_bad = subprocess.run(
+            [sys.executable, str(script_path), "--format", "antigravity"],
+            input="{malformed",
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_bad.returncode != 0 or cli_bad.stdout.strip() != "{}":
+            raise AssertionError(f"CLI --format antigravity malformed stdin must fail open: rc={cli_bad.returncode} out={cli_bad.stdout!r}")
     print("Patpat loop sticky-hook self-test passed.")
 
 
