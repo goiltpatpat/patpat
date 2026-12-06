@@ -1330,15 +1330,16 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
         errors.append("Antigravity manifest must not claim packaged hooks")
     codex_hooks = root / "hooks" / "hooks.json"
     # Antigravity auto-discovers root hooks.json. Allow only the verified
-    # patpat-safety-guard PreToolUse hook until sticky-state hooks are verified.
+    # patpat-safety-guard (PreToolUse) and patpat-loop-state (PreInvocation) hooks.
     root_antigravity_hooks = root / "hooks.json"
     if not codex_hooks.is_file():
         errors.append(f"{codex_hooks}: missing default Codex plugin hooks")
     antigravity_hooks = validate_json(root_antigravity_hooks, errors)
     if antigravity_hooks is not None:
-        if not isinstance(antigravity_hooks, dict) or set(antigravity_hooks.keys()) != {"patpat-safety-guard"}:
+        expected_agy_hooks = {"patpat-safety-guard", "patpat-loop-state"}
+        if not isinstance(antigravity_hooks, dict) or set(antigravity_hooks.keys()) != expected_agy_hooks:
             errors.append(
-                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
+                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
             )
         else:
             guard_spec = antigravity_hooks.get("patpat-safety-guard")
@@ -1348,7 +1349,7 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
                 or guard_spec.get("enabled", True) is not True
             ):
                 errors.append(
-                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse"
+                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
                 )
             else:
                 groups = guard_spec.get("PreToolUse")
@@ -1380,6 +1381,33 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
                 if not valid_guard:
                     errors.append(
                         "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity"
+                    )
+            loop_spec = antigravity_hooks.get("patpat-loop-state")
+            if (
+                not isinstance(loop_spec, dict)
+                or set(loop_spec.keys()) - {"enabled"} != {"PreInvocation"}
+                or loop_spec.get("enabled", True) is not True
+            ):
+                errors.append(
+                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
+                )
+            else:
+                loop_handlers = loop_spec.get("PreInvocation")
+                valid_loop = (
+                    isinstance(loop_handlers, list)
+                    and bool(loop_handlers)
+                    and all(
+                        isinstance(h, dict)
+                        and h.get("type", "command") == "command"
+                        and isinstance(h.get("command"), str)
+                        and "patpat_loop_state.py" in h["command"]
+                        and "--format antigravity" in h["command"]
+                        for h in loop_handlers
+                    )
+                )
+                if not valid_loop:
+                    errors.append(
+                        "Antigravity root hooks patpat-loop-state PreInvocation must invoke patpat_loop_state.py --format antigravity"
                     )
     if codex_hooks.is_file():
         try:

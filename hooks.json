@@ -12,5 +12,14 @@
         ]
       }
     ]
+  },
+  "patpat-loop-state": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/scripts/patpat_loop_state.py --format antigravity",
+        "timeout": 5
+      }
+    ]
   }
 }

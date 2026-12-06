@@ -122,6 +122,8 @@ GIT_PUSH_VALUE_FLAGS = {
 }
 SHELL_EXECUTABLES = {"sh", "bash", "zsh", "dash"}
 SHELL_VALUE_FLAGS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
+PYTHON_EXECUTABLES = {"python", "python3", "py"}
+PYTHON_VALUE_FLAGS = {"-W", "-X", "--check-hash-based-pycs"}
 MAX_RECURSION_DEPTH = 3
 
 PROTECTED_BRANCHES = {"main", "master"}
@@ -449,6 +451,39 @@ def _check_gh_merge(argv: list[str]) -> str | None:
     return None
 
 
+def _is_bundled_plugin_python_script(argv: list[str]) -> bool:
+    """Allow executing a bundled .py script from plugin cache when no write/inline-code targets cache."""
+    if not argv or _executable_name(argv[0]) not in PYTHON_EXECUTABLES:
+        return False
+    idx = 1
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok in ("-c", "-m") or (tok.startswith("-") and not tok.startswith("--") and ("c" in tok[1:] or "m" in tok[1:])):
+            return False
+        if tok in PYTHON_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        break
+    if idx >= len(argv):
+        return False
+    script_norm = _normalize_path(argv[idx])
+    if not (
+        script_norm.endswith(".py")
+        and is_plugin_cache_path(script_norm)
+        and ("/skills/" in script_norm or "/scripts/" in script_norm)
+    ):
+        return False
+    return not any(
+        is_plugin_cache_path(tok) for i, tok in enumerate(argv[1:], start=1) if i != idx
+    )
+
+
 def _check_bash_plugin_cache_write(argv: list[str]) -> str | None:
     for idx, token in enumerate(argv):
         if token in (">", ">>", ">|", "&>", "&>>") and idx + 1 < len(argv):
@@ -462,6 +497,8 @@ def _check_bash_plugin_cache_write(argv: list[str]) -> str | None:
         return None
     exe = _executable_name(argv[0])
     if exe not in BASH_CACHE_WRITE_COMMANDS:
+        return None
+    if _is_bundled_plugin_python_script(argv):
         return None
     for token in argv[1:]:
         if is_plugin_cache_path(token):
@@ -1104,6 +1141,14 @@ def self_test() -> int:
         ("Antigravity edit_file repo path passes", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t6", "name": "edit_file", "args": {"Path": "/repo/src/app.py"}}}), 0),
         ("Antigravity oversized write_file plugin cache blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t7", "name": "write_file", "args": {"Content": big_content, "Path": "/home/u/.gemini/config/plugins/patpat/SKILL.md"}}}), 2),
         ("Antigravity oversized run_command git push -f blocks", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t8", "name": "run_command", "args": {"CommandLine": f"echo {big_content} && git push -f origin main"}}}), 2),
+        # Bundled plugin Python verifier scripts allowed; writes/inline-code/cache-target args still blocked
+        ("python3 running bundled patpat unslop verifier passes", json.dumps({"hookEventName": "PreToolUse", "toolCall": {"id": "t9", "name": "run_command", "args": {"CommandLine": "git diff | python3 /home/u/.gemini/config/plugins/patpat/skills/patpat-unslop/scripts/unslop_ast_check.py --diff"}}}), 0),
+        ("python3 -u running bundled ablate_audit on user repo passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -u /home/u/.claude/plugins/cache/patpat/skills/patpat-ablate/scripts/ablate_audit.py --root /repo"}}), 0),
+        ("python3 running bundled script redirecting into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 /home/u/.gemini/config/plugins/patpat/skills/patpat-ablate/scripts/ablate_audit.py > /home/u/.gemini/config/plugins/patpat/out.txt"}}), 2),
+        ("python3 running bundled script targeting plugin cache arg blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 /home/u/.gemini/config/plugins/patpat/skills/patpat-ablate/scripts/ablate_audit.py --root /home/u/.gemini/config/plugins/patpat"}}), 2),
+        ("python3 -c writing to plugin cache still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.gemini/config/plugins/patpat/SKILL.md', 'w').write('x')\""}}), 2),
+        ("python3 -X pycache_prefix into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -X pycache_prefix=/home/u/.gemini/config/plugins/patpat/pyc /home/u/.gemini/config/plugins/patpat/skills/patpat-unslop/scripts/unslop_ast_check.py --self-test"}}), 2),
+        ("python3 with non-.py plugin cache path blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 /home/u/.gemini/config/plugins/patpat/skills/patpat/SKILL.md"}}), 2),
     ]
     failed: list[str] = []
     for name, raw_input, expected_code in cases:

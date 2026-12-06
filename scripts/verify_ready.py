@@ -102,14 +102,20 @@ def check_hook_status(hook_root: Path, active_host: str | None = None) -> dict[s
     has_config = hooks_config.is_file()
     has_script = hook_script.is_file() and safety_script.is_file()
     root_hooks_active = False
+    root_has_sticky = False
     if root_hooks_config.is_file():
         try:
             parsed_root = json.loads(root_hooks_config.read_text(encoding="utf-8"))
             root_hooks_active = isinstance(parsed_root, dict) and bool(parsed_root)
+            root_has_sticky = isinstance(parsed_root, dict) and "patpat-loop-state" in parsed_root
         except (OSError, json.JSONDecodeError):
             root_hooks_active = False
+            root_has_sticky = False
     if active_host == "antigravity":
-        if root_hooks_active and safety_script.is_file():
+        if root_hooks_active and root_has_sticky and has_script:
+            status = "configured"
+            note = None
+        elif root_hooks_active and safety_script.is_file():
             status = "configured"
             note = "hooks: PreToolUse guard configured; sticky hooks absent -> current-turn-only"
         elif has_config and has_script:
@@ -279,9 +285,9 @@ def run_self_test(root: Path) -> int:
         agy_hooks["status"] != "configured"
         or not agy_hooks.get("config_present")
         or not agy_hooks.get("script_present")
-        or "current-turn-only" not in str(agy_hooks.get("note", ""))
+        or agy_hooks.get("note") is not None
     ):
-        raise AssertionError(f"expected configured PreToolUse hook status for antigravity, got: {agy_hooks}")
+        raise AssertionError(f"expected configured hook status for antigravity, got: {agy_hooks}")
     cursor_hooks = check_hook_status(root, active_host="cursor")
     if cursor_hooks["status"] != "degraded" or not cursor_hooks.get("note"):
         raise AssertionError(f"expected degraded hook status for cursor with disabled manifest hooks, got: {cursor_hooks}")
