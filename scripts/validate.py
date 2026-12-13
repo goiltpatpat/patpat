@@ -1409,6 +1409,16 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
                     errors.append(
                         "Antigravity root hooks patpat-loop-state PreInvocation must invoke patpat_loop_state.py --format antigravity"
                     )
+                else:
+                    for readme_name in ("README.md", "README.th.md"):
+                        readme_path = root / readme_name
+                        if readme_path.is_file():
+                            for line in readme_path.read_text(encoding="utf-8").splitlines():
+                                if "Antigravity" in line and "UNSUPPORTED" in line and "sticky-mode-hook-status" in line:
+                                    errors.append(
+                                        f"{readme_name} claims Antigravity sticky-mode hooks are UNSUPPORTED while root hooks.json registers patpat-loop-state"
+                                    )
+                                    break
     if codex_hooks.is_file():
         try:
             hook_data = json.loads(codex_hooks.read_text(encoding="utf-8"))
@@ -3139,6 +3149,14 @@ def run_self_test(
         )
         root_hooks.write_text(json.dumps(data), encoding="utf-8")
 
+    def drift_antigravity_readme_hook_status(fixture: Path) -> None:
+        readme = fixture / "README.md"
+        text = readme.read_text(encoding="utf-8")
+        readme.write_text(
+            text + "\n- Sticky-mode hooks are currently `UNSUPPORTED` on Antigravity (see docs/guide/capability-map.md#sticky-mode-hook-status).\n",
+            encoding="utf-8",
+        )
+
     def add_logo_to_codex(fixture: Path) -> None:
         manifest = fixture / ".codex-plugin" / "plugin.json"
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -3294,6 +3312,11 @@ def run_self_test(
                 "extra unverified Antigravity handler",
                 add_extra_antigravity_handler,
                 "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity",
+            ),
+            (
+                "drifted Antigravity sticky hook README claim",
+                drift_antigravity_readme_hook_status,
+                "README.md claims Antigravity sticky-mode hooks are UNSUPPORTED while root hooks.json registers patpat-loop-state",
             ),
             ("missing Claude marketplace", remove_claude_marketplace, "missing Claude marketplace manifest"),
             ("missing Claude plugin manifest", remove_claude_manifest, "missing Claude plugin manifest"),

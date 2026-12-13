@@ -9,7 +9,7 @@
 
 **A little more proof. A lot less guesswork.**
 
-Patpat is a set of evidence-driven skills that sharpens the agent you already use. It does not wrap, replace, or run your agent, and it does not take over your process: the host stays the runtime, you stay in control, and each skill is a plain Markdown entry point you can read and adapt, some with small deterministic scripts. On hosts whose session hook the [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) records (partially verified on Codex and Claude Code), an optional hook keeps Patpat on for later turns until you type `disable patpat` or the session state expires after 30 days; it adds context and grants no authority. It gives an agent the judgment of a careful senior engineer: understand the real problem, choose the right depth of work, make a focused change, prove the result on the surface that matters, and say plainly what is still unverified. It covers code and repository work, other deliverables such as documents and analyses, and mixed work, and it runs on Codex, Claude Code, Grok CLI, Antigravity, Cursor, and other Agent Skills hosts.
+Patpat is a set of evidence-driven skills that sharpens the agent you already use. It does not wrap, replace, or run your agent, and it does not take over your process: the host stays the runtime, you stay in control, and each skill is a plain Markdown entry point you can read and adapt, some with small deterministic scripts. On hosts whose session hook the [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) records (host-verified on Antigravity; partially verified on Codex and Claude Code), an optional hook keeps Patpat on for later turns until you type `disable patpat` or the session state expires after 30 days; it adds context and grants no authority. It gives an agent the judgment of a careful senior engineer: understand the real problem, choose the right depth of work, make a focused change, prove the result on the surface that matters, and say plainly what is still unverified. It covers code and repository work, other deliverables such as documents and analyses, and mixed work, and it runs on Codex, Claude Code, Grok CLI, Antigravity, Cursor, and other Agent Skills hosts.
 
 The mascot is friendly. The questions are quite persistent.
 
@@ -120,7 +120,7 @@ Use these host-provided workflows where available in your Antigravity build:
 
 - **Brief swarm workers leanly:** Let the coordinator hold the overall protocol and give each worker only its owned slice, invariants, and 5-field proof contract instead of having every worker reload every reference file.
 - **Use the bundled `patpat-reviewer` subagent:** Antigravity loads Patpat's read-only reviewer adapter ([`agents/patpat-reviewer.md`](agents/patpat-reviewer.md)) so you can challenge diffs and proof receipts in a fresh context without mutating the workspace.
-- **Know the hook boundary:** Sticky-mode hooks are currently `UNSUPPORTED` on Antigravity (see [sticky-mode hook status](docs/guide/capability-map.md#sticky-mode-hook-status)), so re-invoke `/patpat` when you start a fresh session.
+- **Know the hook boundary:** Root `hooks.json` registers both `PreToolUse` safety guard and `PreInvocation` sticky mode on Antigravity (requires `python3` on `PATH`; see [sticky-mode hook status](docs/guide/capability-map.md#sticky-mode-hook-status)). Re-invoke `/patpat` in a fresh session or if `python3` is unavailable.
 
 ### Starter prompts for Antigravity
 

@@ -488,14 +488,17 @@ def run_self_test(hook: Any | None = None) -> None:
         if skew_targets["state"].exists() or skew_targets["receipt"].exists():
             raise AssertionError("excessive backward clock skew state was not cleared")
 
-        # Antigravity PreInvocation sticky lifecycle + anti-spam skip on invocationNum > 1
+        # Antigravity PreInvocation sticky lifecycle:
+        # 0-indexed invocationNum (0 = turn start, >=1 = mid-turn tool loop skipped),
+        # async/swarm wakeup dedupe on unchanged lastUserInput, compact follow-up reminder,
+        # and full STICKY_CONTEXT recovery when initialNumSteps drops after compaction.
         agy_base = {
             "hookEventName": "PreInvocation",
             "conversationId": "agy-conv-1",
             "workspacePaths": [str(Path(directory) / "agy-proj")],
         }
         agy_act = m.handle_hook(
-            {**agy_base, "invocationNum": 1, "lastUserInput": "/patpat fix Oriel perf"},
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 0, "lastUserInput": "/patpat fix Oriel perf"},
             plugin_data=plugin_data,
             now_ms=300_000,
         )
@@ -503,28 +506,110 @@ def run_self_test(hook: Any | None = None) -> None:
         if not agy_act_fmt.get("injectSteps") or "sticky receipt" not in json.dumps(agy_act_fmt):
             raise AssertionError(f"Antigravity PreInvocation activation failed: {agy_act_fmt!r}")
         if m.handle_hook(
-            {**agy_base, "invocationNum": 2, "lastUserInput": "/patpat fix Oriel perf"},
+            {**agy_base, "invocationNum": 1, "initialNumSteps": 5, "lastUserInput": "/patpat fix Oriel perf"},
             plugin_data=plugin_data,
             now_ms=300_500,
         ) is not None:
-            raise AssertionError("Antigravity PreInvocation must skip mid-turn invocationNum > 1")
+            raise AssertionError("Antigravity PreInvocation must skip mid-turn invocationNum > 0")
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "/patpat fix Oriel perf"},
+            plugin_data=plugin_data,
+            now_ms=300_800,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation must deduplicate async/swarm wakeups on unchanged activation prompt")
+        # Compaction during the activation turn itself (0 -> 25 -> 8) must restore full STICKY_CONTEXT
+        # and preserve activationId instead of re-emitting a short sticky receipt without skill context.
+        agy_targets = m.state_paths(plugin_data, agy_base["conversationId"])
+        if not agy_targets:
+            raise AssertionError("missing Antigravity state paths")
+        act_id_before_compact = (m.read_json(agy_targets["state"]) or {}).get("activationId")
+        agy_act_compact = m.handle_hook(
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 8, "lastUserInput": "/patpat fix Oriel perf"},
+            plugin_data=plugin_data,
+            now_ms=300_900,
+        )
+        agy_act_compact_fmt = m.format_antigravity_output(agy_act_compact)
+        if not agy_act_compact_fmt.get("injectSteps") or agy_act_compact_fmt["injectSteps"][0]["systemMessage"]["systemMessage"] != m.STICKY_CONTEXT:
+            raise AssertionError(f"Antigravity activation-turn compaction must restore full STICKY_CONTEXT: {agy_act_compact_fmt!r}")
+        if (m.read_json(agy_targets["state"]) or {}).get("activationId") != act_id_before_compact:
+            raise AssertionError("Antigravity activation-turn compaction must preserve activationId")
         agy_next = m.handle_hook(
-            {**agy_base, "invocationNum": 1, "lastUserInput": "continue refactoring"},
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 40, "lastUserInput": "continue refactoring"},
             plugin_data=plugin_data,
             now_ms=301_000,
         )
         agy_next_fmt = m.format_antigravity_output(agy_next)
         injected_text = agy_next_fmt["injectSteps"][0]["systemMessage"]["systemMessage"]
-        if injected_text != m.STICKY_CONTEXT or "patpat-perf" not in injected_text:
+        if injected_text != m.STICKY_CONTEXT_COMPACT or "Patpat Loop is active" not in injected_text:
             raise AssertionError(f"Antigravity PreInvocation follow-up mismatch: {injected_text!r}")
         if m.handle_hook(
-            {**agy_base, "invocationNum": 1, "lastUserInput": "/patpat off"},
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 55, "lastUserInput": "continue refactoring"},
+            plugin_data=plugin_data,
+            now_ms=301_200,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation must deduplicate async/swarm wakeups on unchanged follow-up prompt")
+        # Compaction lowers initialNumSteps below the recorded watermark -> must re-inject full STICKY_CONTEXT.
+        agy_compact = m.handle_hook(
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "continue refactoring"},
+            plugin_data=plugin_data,
+            now_ms=301_500,
+        )
+        agy_compact_fmt = m.format_antigravity_output(agy_compact)
+        compact_text = agy_compact_fmt["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if compact_text != m.STICKY_CONTEXT or "patpat-perf" not in compact_text:
+            raise AssertionError(f"Antigravity PreInvocation post-compaction recovery mismatch: {compact_text!r}")
+        # Post-compaction wakeup with rising initialNumSteps (10 -> 15) must deduplicate again.
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 15, "lastUserInput": "continue refactoring"},
+            plugin_data=plugin_data,
+            now_ms=301_600,
+        ) is not None:
+            raise AssertionError("Antigravity PreInvocation must deduplicate after post-compaction recovery")
+        # Proto3 zero-default omission of invocationNum must still be treated as turn start (0).
+        agy_omitted = m.handle_hook(
+            {**agy_base, "initialNumSteps": 18, "lastUserInput": "omitted invocationNum follow-up"},
+            plugin_data=plugin_data,
+            now_ms=301_700,
+        )
+        if not agy_omitted or agy_omitted.get("additional_context") != m.STICKY_CONTEXT_COMPACT:
+            raise AssertionError(f"Antigravity omitted invocationNum failed: {agy_omitted!r}")
+        # Optional-key tampering rejection (lastPromptHash, lastInitialNumSteps, unknown key).
+        base_state = m.read_json(agy_targets["state"])
+        base_receipt = m.read_json(agy_targets["receipt"])
+        if not base_state or not base_receipt:
+            raise AssertionError("missing Antigravity state/receipt for tampering check")
+        fp = m.project_fingerprint(agy_base["workspacePaths"][0])
+        sb = m.session_key(agy_base["conversationId"])
+        assert fp and sb
+        for tampered in (
+            {**base_state, "lastPromptHash": "not-64-hex"},
+            {**base_state, "lastInitialNumSteps": -1},
+            {**base_state, "lastInitialNumSteps": True},
+            {**base_state, "unexpectedKey": "x"},
+        ):
+            if m.state_pair_is_valid(tampered, base_receipt, fp, sb, 301_800, m.DEFAULT_TTL_MS):
+                raise AssertionError(f"tampered optional state key accepted: {tampered!r}")
+        # Real-epoch millisecond backward NTP skew must not truncate updatedAt below createdAt.
+        real_epoch_ms = 1_776_000_000_007
+        real_skew_payload = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "real-epoch-skew-session",
+            "cwd": str(Path(directory) / "real-skew-proj"),
+        }
+        if not m.handle_hook({**real_skew_payload, "prompt": "/patpat check"}, plugin_data=plugin_data, now_ms=real_epoch_ms):
+            raise AssertionError("real-epoch activation failed")
+        if not m.handle_hook({**real_skew_payload, "prompt": "turn 2"}, plugin_data=plugin_data, now_ms=real_epoch_ms - 5_000):
+            raise AssertionError("real-epoch backward NTP skew failed on turn 2")
+        if not m.handle_hook({**real_skew_payload, "prompt": "turn 3"}, plugin_data=plugin_data, now_ms=real_epoch_ms - 4_000):
+            raise AssertionError("real-epoch backward NTP skew wiped state after monotonic rounding")
+        if m.handle_hook(
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 20, "lastUserInput": "/patpat off"},
             plugin_data=plugin_data,
             now_ms=302_000,
         ) is not None:
             raise AssertionError("Antigravity PreInvocation disable did not clear sticky state")
         if m.handle_hook(
-            {**agy_base, "invocationNum": 1, "lastUserInput": "after disable"},
+            {**agy_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "after disable"},
             plugin_data=plugin_data,
             now_ms=303_000,
         ) is not None:
@@ -537,7 +622,7 @@ def run_self_test(hook: Any | None = None) -> None:
         cli_env = {**os.environ, "PLUGIN_DATA": plugin_data}
         cli_ok = subprocess.run(
             [sys.executable, str(script_path), "--format=antigravity"],
-            input=json.dumps({**agy_base, "conversationId": "agy-cli-1", "invocationNum": 1, "lastUserInput": "/patpat verify"}),
+            input=json.dumps({**agy_base, "conversationId": "agy-cli-1", "invocationNum": 0, "initialNumSteps": 0, "lastUserInput": "/patpat verify"}),
             text=True,
             capture_output=True,
             env=cli_env,
