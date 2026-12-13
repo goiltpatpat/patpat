@@ -52,7 +52,7 @@ Apply when triggered; cite only when a principle changes a concrete choice (`[Pr
 - **Subtract before you add**: delete dead code and merge duplicates before adding files, flags, or abstractions.
 - **Experience first**: work backward from caller interface and errors; never leak internal plumbing.
 - **Minimize reader load**: linear flow, domain-accurate names, churn-free diffs; split by job, not line count.
-- **Guard the context window**: filter logs at source, return compact findings, cut wasted turns rather than compressing reasoning.
+- **Guard the context window**: filter logs at source, batch multi-file reads, searches, and repetitive edits into one shell/Python pass rather than turn-by-turn calls, return compact findings, and treat tokens and turns per task as first-class constraints alongside accuracy.
 - **Attack the premise**: when complexity cascades or two fixes fail, falsify the upstream premise before patching again.
 - **Redesign from first principles**: when legacy crutches block progress, strip to the core invariant and rebuild.
 
