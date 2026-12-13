@@ -25,7 +25,7 @@ Audit the repository environment across seven lenses before choosing where a les
 3. **Coding standards**: Durable repo conventions missing from authoritative standards docs.
 4. **Global `AGENTS.md`**: Steering rules that are missing, contradictory, or mis-scoped.
 5. **Tool economy**: Slow, noisy, or redundant tool loops that burn context or time.
-6. **No-ops**: Dead, stale, or ignored instructions that should be pruned instead of supplemented.
+6. **No-ops & consolidation**: Dead, stale, or contradictory instructions and `memory-bank/` notes that should be consolidated or pruned before adding new rules—require observed evidence before promoting branch-local notes into canonical root instructions.
 7. **Information access**: Missing read-only probes, schemas, or contracts needed to verify facts directly.
 
 Apply **context-pressure asymmetry**: implementer context is high-pressure (task state, diff, and tests compete for attention), while reviewer context is low-pressure (focused diff plus standards). Push mechanical rules out of implementer prompts into deterministic checks, types, linters, or validators; route judgment-based heuristics to reviewer standards rather than bloating implementer instructions.

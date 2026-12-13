@@ -32,7 +32,7 @@ metadata:
 
 - Let the route catalog point to the owning skill. Allow intentional overlap and resolve it by the earliest unsettled decision.
 - When changing routing, evaluate one prompt that should match and a neighboring prompt that should not.
-- Give each skill one distinct responsibility. Add optional files only for an immediate, demonstrated need.
+- Give each skill one distinct responsibility. Add optional files only for an immediate, demonstrated need. **Minimal-script harness rule:** prefer concise Markdown guidance or an inline Bash/Python probe over a bundled script; reserve bundled scripts for deterministic security, integrity, measurement/math, or external-provider gates that an LLM must never guess.
 - A learn pass requires approval and edits existing files only. Do not mint a new `SKILL.md` or personal `*-mode` skill from learn.
 
 Reuse repository-native scripts and patterns. Author skills as concise anti-default nudges countering known model failure modes, never tutorials; do not add generic repository overviews or tours to `AGENTS.md` (restrict it to non-standard commands and invariants). Apply three agent-writing levers to every skill, pointer, and instruction file:
