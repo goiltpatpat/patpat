@@ -168,7 +168,7 @@ def run_self_test(hook: Any | None = None) -> None:
         if state.get("activationId") != receipt.get("activationId"):
             raise AssertionError("activation receipt is not bound to state")
         continued = m.handle_hook(
-            {**payload, "prompt": "continue with the failing test"},
+            {**payload, "prompt": "continue with the current step"},
             plugin_data=plugin_data,
             now_ms=2_000,
         )
@@ -641,10 +641,108 @@ def run_self_test(hook: Any | None = None) -> None:
             {**base_state, "lastPromptHash": "not-64-hex"},
             {**base_state, "lastInitialNumSteps": -1},
             {**base_state, "lastInitialNumSteps": True},
+            {**base_state, "consecutiveFixTurns": -1},
+            {**base_state, "consecutiveFixTurns": True},
+            {**base_state, "consecutiveFixTurns": "2"},
             {**base_state, "unexpectedKey": "x"},
         ):
             if m.state_pair_is_valid(tampered, base_receipt, fp, sb, 301_800, m.DEFAULT_TTL_MS):
                 raise AssertionError(f"tampered optional state key accepted: {tampered!r}")
+
+        # Language-agnostic dynamic turn signals (universal technical tokens embedded in any natural language)
+        # and anti-thrash circuit breaker, while pure natural-language turns in any language receive full compact guardrails.
+        dyn_base = {
+            "hookEventName": "PreInvocation",
+            "conversationId": "agy-dyn-1",
+            "workspacePaths": [str(Path(directory) / "agy-dyn-proj")],
+        }
+        m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 0, "lastUserInput": "/patpat update model"},
+            plugin_data=plugin_data,
+            now_ms=400_000,
+        )
+        # Turn 2: Code-switched Thai + universal perf/UI tokens -> 1st fix/perf turn (no circuit breaker yet).
+        dyn_t2 = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
+            plugin_data=plugin_data,
+            now_ms=401_000,
+        )
+        t2_ctx = (dyn_t2 or {}).get("additional_context", "")
+        if "Signal[perf]:" not in t2_ctx or "Signal[ui]:" not in t2_ctx:
+            raise AssertionError(f"expected perf + ui dynamic signals: {t2_ctx!r}")
+        if "CIRCUIT BREAKER" in t2_ctx:
+            raise AssertionError(f"circuit breaker fired prematurely on 1st fix turn: {t2_ctx!r}")
+        # Wakeup dedupe on same prompt must NOT increment consecutiveFixTurns.
+        if m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 15, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
+            plugin_data=plugin_data,
+            now_ms=401_500,
+        ) is not None:
+            raise AssertionError("unchanged prompt wakeup was not deduplicated")
+        dyn_targets = m.state_paths(plugin_data, dyn_base["conversationId"])
+        assert dyn_targets
+        if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns") != 1:
+            raise AssertionError("deduplicated wakeup mutated consecutiveFixTurns")
+        # Turn 3: Code-switched Japanese + universal regression/delivery tokens -> 2nd consecutive fix turn triggers CIRCUIT BREAKER.
+        dyn_t3 = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "まだ regression があります。直して commit & deploy してください"},
+            plugin_data=plugin_data,
+            now_ms=402_000,
+        )
+        t3_ctx = (dyn_t3 or {}).get("additional_context", "")
+        if "CIRCUIT BREAKER" not in t3_ctx or "Signal[debug]:" not in t3_ctx or "Signal[delivery]:" not in t3_ctx:
+            raise AssertionError(f"expected circuit breaker + debug + delivery signals: {t3_ctx!r}")
+        if len(t3_ctx) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"composed sticky context exceeded {m.MAX_CONTEXT_CHARS} chars: {len(t3_ctx)}")
+        # All 4 signals + circuit breaker simultaneously must stay within MAX_CONTEXT_CHARS.
+        all_four = m.compose_sticky_context(
+            m.STICKY_CONTEXT_COMPACT,
+            ("debug", "perf", "ui", "delivery"),
+            2,
+        )
+        if len(all_four) > m.MAX_CONTEXT_CHARS or "CIRCUIT BREAKER" not in all_four:
+            raise AssertionError(f"all-signals composed context invalid: len={len(all_four)}")
+        # Turn 4: Pure natural-language turn (Thai/Japanese/etc., no technical tokens) resets consecutiveFixTurns
+        # and still delivers the full language-agnostic STICKY_CONTEXT_COMPACT (including anti-thrash & real-browser UI rules).
+        dyn_t4 = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 35, "lastUserInput": "สรุปให้เร็วๆ หน่อยครับ และ restart the dev server"},
+            plugin_data=plugin_data,
+            now_ms=403_000,
+        )
+        t4_ctx = (dyn_t4 or {}).get("additional_context", "")
+        if t4_ctx != m.STICKY_CONTEXT_COMPACT or "in any language" not in t4_ctx or "after 2+ fix/perf turns" not in t4_ctx:
+            raise AssertionError(f"neutral turn did not return language-agnostic STICKY_CONTEXT_COMPACT: {t4_ctx!r}")
+        if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns", 0) != 0:
+            raise AssertionError("neutral turn did not reset consecutiveFixTurns")
+
+        # UserPromptSubmit path: activation with perf/debug seeds consecutiveFixTurns=1,
+        # SessionEnd/SessionStart preserves it, and Turn 2 debug/perf triggers CIRCUIT BREAKER.
+        ups_dyn = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "ups-dyn-1",
+            "cwd": str(Path(directory) / "ups-dyn-proj"),
+        }
+        m.handle_hook({**ups_dyn, "prompt": "/patpat fix errors and crashes"}, plugin_data=plugin_data, now_ms=410_000)
+        ups_targets = m.state_paths(plugin_data, ups_dyn["session_id"])
+        assert ups_targets
+        if (m.read_json(ups_targets["state"]) or {}).get("consecutiveFixTurns") != 1:
+            raise AssertionError("debug activation did not seed consecutiveFixTurns=1")
+        m.handle_hook(
+            {"hook_event_name": "SessionEnd", "session_id": ups_dyn["session_id"], "cwd": ups_dyn["cwd"]},
+            plugin_data=plugin_data,
+            now_ms=411_000,
+        )
+        m.handle_hook(
+            {"hook_event_name": "SessionStart", "source": "resume", "session_id": ups_dyn["session_id"], "cwd": ups_dyn["cwd"]},
+            plugin_data=plugin_data,
+            now_ms=412_000,
+        )
+        if (m.read_json(ups_targets["state"]) or {}).get("consecutiveFixTurns") != 1:
+            raise AssertionError("SessionEnd/SessionStart did not preserve consecutiveFixTurns")
+        ups_t2 = m.handle_hook({**ups_dyn, "prompt": "still optimizing regressions"}, plugin_data=plugin_data, now_ms=413_000)
+        ups_t2_ctx = (ups_t2 or {}).get("additional_context", "")
+        if "CIRCUIT BREAKER" not in ups_t2_ctx or "Signal[debug]:" not in ups_t2_ctx or "Signal[perf]:" not in ups_t2_ctx:
+            raise AssertionError(f"UserPromptSubmit Turn 2 did not trigger circuit breaker after debug activation: {ups_t2_ctx!r}")
         # Real-epoch millisecond backward NTP skew must not truncate updatedAt below createdAt.
         real_epoch_ms = 1_776_000_000_007
         real_skew_payload = {
