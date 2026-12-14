@@ -22,6 +22,8 @@ Always pause for force-push to shared branches, production deploy, package publi
 
 A non-production deploy that Patpat starts, such as a preview, staging, or shared test link, runs only when the user names it, after fresh verify and independent review, and with a stated rollback; a non-production deploy a provider runs automatically from an authorized push follows that push's delivery gates.
 
+Restarting a local-only dev server on `localhost` / loopback is local reversible work; exposing an externally reachable tunnel or preview URL (such as `trycloudflare.com`, staging, or preview deployments) is a non-production deploy governed by the rule above.
+
 ## Non-Git workspaces and ownership
 
 If the workspace is not a Git repository, state before the first edit that changes have no Git rollback, then either ask before `git init` or copy only in-scope non-secret target files (never `.env*`, private keys, certs, or credentials) to a scratch snapshot named in `Cleanup`. In non-Git workspaces, Git-only checks and workflows (`git status`/`git diff` verification commands, Git worktree isolation, Git delivery/PR routes, `patpat-run`, and `verify_review.py --root` HEAD binding) stay unavailable; use task-native authoritative verification, snapshot/SHA-256 diffing, and serial single-owner edits unless a host-enforced filesystem+process sandbox isolates workers.

@@ -72,6 +72,11 @@ STICKY_CONTEXT = (
     "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and a stated rollback. "
     "Compose specialist skills on trigger (perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect)."
 )
+STICKY_CONTEXT_COMPACT = (
+    "Patpat Loop is active this session (follow operating protocol; re-classify new tasks; "
+    "skip re-reading skills/playbooks already loaded). Proof before edit; design-gate deps/auth/schema/contracts/CI; "
+    "review high-risk/cross-cutting work; commit/PR needs delivery intent; merge needs explicit \"land\"/\"merge\"."
+)
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
 
@@ -351,10 +356,17 @@ def now_iso(now_ms: int) -> str:
 
 
 def state_value(
-    fingerprint: str, session_binding: str, activation_id: str, now_ms: int, created_at: str | None
+    fingerprint: str,
+    session_binding: str,
+    activation_id: str,
+    now_ms: int,
+    created_at: str | None,
+    *,
+    last_prompt_hash: str | None = None,
+    last_initial_num_steps: int | None = None,
 ) -> dict[str, Any]:
     timestamp = now_iso(now_ms)
-    return {
+    value: dict[str, Any] = {
         "schema": STATE_SCHEMA,
         "active": True,
         "createdAt": created_at or timestamp,
@@ -363,6 +375,11 @@ def state_value(
         "sessionBinding": session_binding,
         "activationId": activation_id,
     }
+    if last_prompt_hash is not None:
+        value["lastPromptHash"] = last_prompt_hash
+    if last_initial_num_steps is not None:
+        value["lastInitialNumSteps"] = last_initial_num_steps
+    return value
 
 
 def receipt_value(
@@ -401,9 +418,23 @@ def state_pair_is_valid(
     ttl_ms: int,
 ) -> bool:
     state_keys = {"schema", "active", "createdAt", "updatedAt", "projectFingerprint", "sessionBinding", "activationId"}
+    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps"}
     receipt_keys = {"schema", "event", "lastHookAt", "projectFingerprint", "sessionBinding", "activationId"}
-    if set(state) != state_keys or set(receipt) != receipt_keys:
+    state_key_set = set(state)
+    if (
+        not state_keys.issubset(state_key_set)
+        or not state_key_set.issubset(state_keys | optional_state_keys)
+        or set(receipt) != receipt_keys
+    ):
         return False
+    if "lastPromptHash" in state:
+        prompt_hash = state.get("lastPromptHash")
+        if not isinstance(prompt_hash, str) or not ACTIVATION_ID.fullmatch(prompt_hash):
+            return False
+    if "lastInitialNumSteps" in state:
+        init_steps = state.get("lastInitialNumSteps")
+        if not isinstance(init_steps, int) or isinstance(init_steps, bool) or init_steps < 0:
+            return False
     activation_id = state.get("activationId")
     updated_ms = timestamp_ms(state.get("updatedAt"))
     created_ms = timestamp_ms(state.get("createdAt"))
@@ -489,7 +520,7 @@ def _monotonic_now_ms(current: dict[str, Any] | None, now_ms: int) -> int:
         return now_ms
     prev_ms = timestamp_ms(current.get("updatedAt"))
     if prev_ms is not None and prev_ms > now_ms:
-        return int(prev_ms)
+        return round(prev_ms)
     return now_ms
 
 
@@ -506,10 +537,21 @@ def _refresh_state(
     effective_ms: int,
     event: str,
     created_at: str | None,
+    *,
+    last_prompt_hash: str | None = None,
+    last_initial_num_steps: int | None = None,
 ) -> None:
     persist(
         targets,
-        state_value(fingerprint, binding, activation_id, effective_ms, created_at),
+        state_value(
+            fingerprint,
+            binding,
+            activation_id,
+            effective_ms,
+            created_at,
+            last_prompt_hash=last_prompt_hash,
+            last_initial_num_steps=last_initial_num_steps,
+        ),
         receipt_value(fingerprint, binding, activation_id, event, effective_ms),
     )
 
@@ -545,24 +587,69 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         return context_output(event, STICKY_CONTEXT)
     if event == "PreInvocation":
         inv_num = payload.get("invocationNum")
-        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 1:
+        if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
             return None
         persisted_event = "UserPromptSubmit"
     elif event == "UserPromptSubmit":
         persisted_event = event
     else:
         return None
-    action = classify_prompt(extract_prompt(payload))
+    prompt_text = extract_prompt(payload)
+    action = classify_prompt(prompt_text)
     if action == "disable":
         remove_state_path(targets["state"])
         remove_state_path(targets["receipt"])
         return None
+    is_pre_invocation = event == "PreInvocation"
+    prompt_hash = hash_value(prompt_text) if is_pre_invocation and isinstance(prompt_text, str) and prompt_text else None
+    raw_steps = payload.get("initialNumSteps") if is_pre_invocation else None
+    init_steps = raw_steps if isinstance(raw_steps, int) and not isinstance(raw_steps, bool) and raw_steps >= 0 else None
     if action == "activate":
         if not ensure_state_directories(plugin_data):
             return None
         collect_expired(plugin_data, now_ms, ttl_ms)
         current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
-        _refresh_state(targets, fingerprint, binding, secrets.token_hex(32), _monotonic_now_ms(current, now_ms), persisted_event, None if not current else str(current.get("createdAt")))
+        if is_pre_invocation and current:
+            prev_steps = current.get("lastInitialNumSteps")
+            compacted = isinstance(init_steps, int) and isinstance(prev_steps, int) and init_steps < prev_steps
+            if prompt_hash is not None and current.get("lastPromptHash") == prompt_hash:
+                if compacted:
+                    _refresh_state(
+                        targets,
+                        fingerprint,
+                        binding,
+                        str(current["activationId"]),
+                        _monotonic_now_ms(current, now_ms),
+                        persisted_event,
+                        str(current.get("createdAt")),
+                        last_prompt_hash=prompt_hash,
+                        last_initial_num_steps=init_steps,
+                    )
+                    return context_output(event, STICKY_CONTEXT)
+                if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
+                    _refresh_state(
+                        targets,
+                        fingerprint,
+                        binding,
+                        str(current["activationId"]),
+                        _monotonic_now_ms(current, now_ms),
+                        persisted_event,
+                        str(current.get("createdAt")),
+                        last_prompt_hash=prompt_hash,
+                        last_initial_num_steps=init_steps,
+                    )
+                return None
+        _refresh_state(
+            targets,
+            fingerprint,
+            binding,
+            secrets.token_hex(32),
+            _monotonic_now_ms(current, now_ms),
+            persisted_event,
+            None if not current else str(current.get("createdAt")),
+            last_prompt_hash=prompt_hash,
+            last_initial_num_steps=init_steps,
+        )
         return context_output(
             event,
             "Patpat sticky receipt: trusted session hook persisted /patpat. "
@@ -572,6 +659,35 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
     current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
     if not current:
         return None
+    if is_pre_invocation:
+        prev_steps = current.get("lastInitialNumSteps")
+        compacted = isinstance(init_steps, int) and isinstance(prev_steps, int) and init_steps < prev_steps
+        if not compacted and prompt_hash is not None and current.get("lastPromptHash") == prompt_hash:
+            if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
+                _refresh_state(
+                    targets,
+                    fingerprint,
+                    binding,
+                    str(current["activationId"]),
+                    _monotonic_now_ms(current, now_ms),
+                    persisted_event,
+                    str(current.get("createdAt")),
+                    last_prompt_hash=prompt_hash,
+                    last_initial_num_steps=init_steps,
+                )
+            return None
+        _refresh_state(
+            targets,
+            fingerprint,
+            binding,
+            str(current["activationId"]),
+            _monotonic_now_ms(current, now_ms),
+            persisted_event,
+            str(current.get("createdAt")),
+            last_prompt_hash=prompt_hash,
+            last_initial_num_steps=init_steps,
+        )
+        return context_output(event, STICKY_CONTEXT if compacted else STICKY_CONTEXT_COMPACT)
     _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), persisted_event, str(current.get("createdAt")))
     return context_output(event, STICKY_CONTEXT)
 
