@@ -24,13 +24,15 @@ MAX_STDIN_BYTES = 256 * 1024
 ACTIVATION_ID = re.compile(r"^[0-9a-f]{64}$")
 STATE_FILENAME = re.compile(r"^[0-9a-f]{64}\.json$")
 # Two-layer language-agnostic design: this deterministic hook matches universal
-# explicit syntax (`/` or `$` tokens + canonical English triggers) across all
-# languages, while pure natural-language semantic opt-out is interpreted by the LLM
-# per operating-protocol.md.
+# explicit syntax (`/` or `$` tokens + canonical English/Thai triggers) across
+# languages, while pure natural-language semantic opt-out is interpreted by the
+# LLM per operating-protocol.md.
 _POLITE_PREFIX = (
     r"(?:(?:hey|hi|hello|yo|ok|okay|alright|sure|thanks|thank\s+you)\b[\s,!:;-]*)*"
     r"(?:(?:please|plz|pls)\b[\s,]*|"
-    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?))*"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)|"
+    r"(?:let'?s|go\s+ahead\s+and)\s+|"
+    r"(?:(?:ช่วย|รบกวน|ฝาก|ขอให้|ลอง)(?:\s*ใช้)?\s*))*"
 )
 _PATPAT_TOKEN = r"(?:/|\$)(?:patpat:)?patpat(?:-loop)?"
 DIRECT_ACTIVATION = re.compile(
@@ -48,7 +50,11 @@ USE_ACTIVATION = re.compile(
 DISABLE = re.compile(
     rf"^\s*{_POLITE_PREFIX}"
     r"(?:"
-    rf"{_PATPAT_TOKEN}\s+(?:off|stop|disable|deactivate|exit)(?=$|[\s.,!?;:])"
+    rf"{_PATPAT_TOKEN}\s+(?:"
+    r"(?:off|stop|disable|deactivate|exit|ปิดการใช้งาน|หยุดใช้|เลิกใช้)(?=$|[\s.,!?;:]|ก่อน|ชั่วคราว|สำหรับ|ที|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย)"
+    r"|"
+    r"ปิด(?:โหมด)?(?=$|[.,!?;:]|\s*(?:ก่อน|ชั่วคราว|สำหรับ|ที(?=$|[\s.,!?;:]|นะ|ครับ|ค่ะ)|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย))"
+    r")"
     r"|"
     r"(?:(?:disable|deactivate|exit)\s+|"
     r"leave\s+(?!(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?\s+(?:active|on|enabled|alone|running|in\s+place)\b)|"
@@ -56,25 +62,30 @@ DISABLE = re.compile(
     r"(?:turn|switch)\s+off\s+|"
     r"opt\s+out(?:\s+of)?\s+)"
     r"(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?(?=$|[\s.,!?;:])(?!\s+from\b)"
+    r"|"
+    r"(?:ปิด(?:โหมด|การใช้งาน|ใช้งาน|ใช้)?|หยุดใช้|เลิกใช้)\s*(?:โหมด\s*)?"
+    r"(?:/|\$)?(?:patpat:)?patpat(?:-loop)?(?=$|[\s.,!?;:]|ก่อน|ชั่วคราว|สำหรับ|ที|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย)"
     r")",
     re.IGNORECASE,
 )
 STICKY_CONTEXT = (
     "Patpat Loop is active this session. Use the Patpat Loop skill for this turn; follow the operating protocol. "
-    "Re-classify each new task; read the matched playbook for any route not yet read this session instead of recalling it. "
+    "Re-classify each new task; read any unread matched playbook instead of recalling it. "
     "A task is design-gated when it adds, removes, swaps, or major-bumps a direct runtime dependency, SDK, or service provider, "
-    "or changes auth, permissions, secrets, billing, a persisted schema, a public contract, or CI, release, or deploy definitions: "
-    "read the operating protocol and resolve design through patpat-architect. "
+    "or changes auth, permissions, secrets, billing, schema, public contracts, or CI/release/deploy: "
+    "resolve design through patpat-architect. "
     "Auth, billing, secrets, architecture, or cross-cutting work needs independent review before reporting. "
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
     "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and a stated rollback. "
-    "Compose specialist skills on trigger (perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect)."
+    "Compose specialists on trigger (perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect). "
+    "Mirror the user's language and register; keep internal Patpat labels silent."
 )
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol; re-classify new tasks; "
-    "skip re-reading skills/playbooks already loaded). Proof before edit; design-gate deps/auth/schema/contracts/CI; "
+    "skip re-reading loaded skills/playbooks; mirror the user's language and keep internal labels silent). "
+    "Proof before edit; design-gate deps/auth/schema/contracts/CI; "
     "review high-risk/cross-cutting work; commit/PR needs delivery intent; merge needs explicit \"land\"/\"merge\"."
 )
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
@@ -689,7 +700,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         )
         return context_output(event, STICKY_CONTEXT if compacted else STICKY_CONTEXT_COMPACT)
     _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), persisted_event, str(current.get("createdAt")))
-    return context_output(event, STICKY_CONTEXT)
+    return context_output(event, STICKY_CONTEXT_COMPACT)
 
 
 def run_self_test() -> None:
@@ -710,6 +721,7 @@ def run_self_test() -> None:
     assert classify_prompt("/patpat off") == "disable"
     assert classify_prompt("Explain /patpat") == "inactive"
     assert len(STICKY_CONTEXT) <= 1200
+    assert len(STICKY_CONTEXT_COMPACT) <= 500
     with tempfile.TemporaryDirectory(prefix="patpat-hook-smoke-") as directory:
         base = {
             "hook_event_name": "UserPromptSubmit",
