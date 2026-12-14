@@ -76,9 +76,55 @@ STICKY_CONTEXT = (
 )
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol; re-classify new tasks; "
-    "skip re-reading loaded skills/playbooks; mirror the user's language and keep internal labels silent). "
-    "Proof before edit; design-gate deps/auth/schema/contracts/CI; "
-    "review schema/migration & high-risk/cross-cutting work; commit/PR needs delivery intent; merge needs explicit \"land\"/\"merge\"."
+    "reuse loaded files, load unread matched specialists; mirror the user's language and keep internal labels silent). "
+    "Proof before edit (5 fields); verify on authoritative surface; design-gate deps/auth/schema/contracts/CI; "
+    "review schema/migration & high-risk/cross-cutting work; no implicit deploy; "
+    'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
+)
+MAX_CONTEXT_CHARS = 1200
+CIRCUIT_BREAKER_THRESHOLD = 2
+CIRCUIT_BREAKER_CONTEXT = (
+    "CIRCUIT BREAKER (2+ consecutive fix/perf turns): STOP patching symptoms. "
+    "Diff your recent commits first, falsify your premise, verify on the live surface, "
+    "and run independent review (patpat-review) before any commit/deploy."
+)
+TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "debug",
+        re.compile(
+            r"(?:\b(?:bugs?|broken|fails?|failing|failed|failures?|errors?|regressions?|crash(?:es|ed|ing)?|stuck|hang(?:s|ing)?|defects?|wrong|worse)\b"
+            r"|พัง|บั๊ก|บกพร่อง|แย่ลง|คุณภาพลดลง|ประสิทธิภาพลดลง|คะแนนลดลง|ไม่ทำงาน|ไม่สร้าง|ค้าง|วนคิด|ผิดพลาด)",
+            re.IGNORECASE,
+        ),
+        "Signal[debug]: read patpat-debug; inspect recent diff/commits first to find the earliest bad state.",
+    ),
+    (
+        "perf",
+        re.compile(
+            r"(?:\b(?:perf|performance|latency|slow|slower|faster|speed|optimi[sz](?:e|ed|ing|ation)|benchmarks?|bottlenecks?|throughput|timeouts?)\b"
+            r"|ช้า|เร็วขึ้น|ความเร็ว|ประสิทธิภาพ|คอขวด|หน่วง|ปรับจูน)",
+            re.IGNORECASE,
+        ),
+        "Signal[perf]: read patpat-perf; measure real before/after; never cap or hack model defaults without live A/B proof.",
+    ),
+    (
+        "ui",
+        re.compile(
+            r"(?:\b(?:ui|ux|frontend|layout|css|responsive|mobile|browser|rendered|visual|design\s+guide)\b"
+            r"|หน้าเว็บ|มือถือ|หน้าจอ|ดีไซน์)",
+            re.IGNORECASE,
+        ),
+        "Signal[ui]: verify live rendered UI in a real browser (unit tests alone are proxy, not proof).",
+    ),
+    (
+        "delivery",
+        re.compile(
+            r"(?:\b(?:commit|push|deploy|redeploy|restart\s+(?:prod|production|staging|live|service)|production|staging|preview|publish|release|pull\s+request|merge|land)\b"
+            r"|ขึ้น\s*live|อัปเดต\s*https?://|คอมมิต)",
+            re.IGNORECASE,
+        ),
+        'Signal[delivery]: require fresh real-surface verify + independent review (patpat-review) before commit/deploy; merge needs explicit "land"/"merge".',
+    ),
 )
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
@@ -116,6 +162,34 @@ def classify_prompt(prompt: object) -> str:
     if DIRECT_ACTIVATION.match(prompt) or USE_ACTIVATION.match(prompt):
         return "activate"
     return "inactive"
+
+
+def classify_turn_signals(prompt: object) -> tuple[str, ...]:
+    if not isinstance(prompt, str) or not prompt.strip():
+        return ()
+    return tuple(name for name, pattern, _ in TURN_SIGNAL_PATTERNS if pattern.search(prompt))
+
+
+def compose_sticky_context(
+    base: str,
+    signals: tuple[str, ...] = (),
+    consecutive_fix_turns: int = 0,
+) -> str:
+    parts = [base]
+    if consecutive_fix_turns >= CIRCUIT_BREAKER_THRESHOLD:
+        parts.append(CIRCUIT_BREAKER_CONTEXT)
+    if signals:
+        signal_map = {name: text for name, _, text in TURN_SIGNAL_PATTERNS}
+        for name in signals:
+            delta = signal_map.get(name)
+            if delta:
+                parts.append(delta)
+    result = parts[0]
+    for addition in parts[1:]:
+        candidate = f"{result} {addition}"
+        if len(candidate) <= MAX_CONTEXT_CHARS:
+            result = candidate
+    return result
 
 
 def state_paths(plugin_data: object, session_id: object) -> dict[str, Path] | None:
@@ -453,6 +527,7 @@ def state_value(
     *,
     last_prompt_hash: str | None = None,
     last_initial_num_steps: int | None = None,
+    consecutive_fix_turns: int | None = None,
 ) -> dict[str, Any]:
     timestamp = now_iso(now_ms)
     value: dict[str, Any] = {
@@ -468,6 +543,8 @@ def state_value(
         value["lastPromptHash"] = last_prompt_hash
     if last_initial_num_steps is not None:
         value["lastInitialNumSteps"] = last_initial_num_steps
+    if consecutive_fix_turns is not None and consecutive_fix_turns > 0:
+        value["consecutiveFixTurns"] = consecutive_fix_turns
     return value
 
 
@@ -507,7 +584,7 @@ def state_pair_is_valid(
     ttl_ms: int,
 ) -> bool:
     state_keys = {"schema", "active", "createdAt", "updatedAt", "projectFingerprint", "sessionBinding", "activationId"}
-    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps"}
+    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps", "consecutiveFixTurns"}
     receipt_keys = {"schema", "event", "lastHookAt", "projectFingerprint", "sessionBinding", "activationId"}
     state_key_set = set(state)
     if (
@@ -523,6 +600,10 @@ def state_pair_is_valid(
     if "lastInitialNumSteps" in state:
         init_steps = state.get("lastInitialNumSteps")
         if not isinstance(init_steps, int) or isinstance(init_steps, bool) or init_steps < 0:
+            return False
+    if "consecutiveFixTurns" in state:
+        fix_turns = state.get("consecutiveFixTurns")
+        if not isinstance(fix_turns, int) or isinstance(fix_turns, bool) or fix_turns < 0:
             return False
     activation_id = state.get("activationId")
     updated_ms = timestamp_ms(state.get("updatedAt"))
@@ -629,6 +710,7 @@ def _refresh_state(
     *,
     last_prompt_hash: str | None = None,
     last_initial_num_steps: int | None = None,
+    consecutive_fix_turns: int | None = None,
 ) -> None:
     persist(
         targets,
@@ -640,9 +722,23 @@ def _refresh_state(
             created_at,
             last_prompt_hash=last_prompt_hash,
             last_initial_num_steps=last_initial_num_steps,
+            consecutive_fix_turns=consecutive_fix_turns,
         ),
         receipt_value(fingerprint, binding, activation_id, event, effective_ms),
     )
+
+
+def _current_fix_turns(current: dict[str, Any] | None) -> int:
+    if not current:
+        return 0
+    raw = current.get("consecutiveFixTurns")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
+def _next_fix_turns(current: dict[str, Any] | None, signals: tuple[str, ...]) -> int:
+    if "debug" in signals or "perf" in signals:
+        return _current_fix_turns(current) + 1
+    return 0
 
 
 def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms: int | None = None) -> dict[str, Any] | None:
@@ -664,7 +760,16 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         collect_expired(plugin_data, now_ms, ttl_ms)
         current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
         if current:
-            _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), event, str(current.get("createdAt")))
+            _refresh_state(
+                targets,
+                fingerprint,
+                binding,
+                str(current["activationId"]),
+                _monotonic_now_ms(current, now_ms),
+                event,
+                str(current.get("createdAt")),
+                consecutive_fix_turns=_current_fix_turns(current),
+            )
         return None
     if event == "SessionStart":
         if payload.get("source") not in {"resume", "compact"}:
@@ -672,7 +777,16 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         current = read_active_state(plugin_data, session_id, cwd, now_ms, ttl_ms)
         if not current:
             return None
-        _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), event, str(current.get("createdAt")))
+        _refresh_state(
+            targets,
+            fingerprint,
+            binding,
+            str(current["activationId"]),
+            _monotonic_now_ms(current, now_ms),
+            event,
+            str(current.get("createdAt")),
+            consecutive_fix_turns=_current_fix_turns(current),
+        )
         return context_output(event, STICKY_CONTEXT)
     if event == "PreInvocation":
         inv_num = payload.get("invocationNum")
@@ -693,6 +807,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
     prompt_hash = hash_value(prompt_text) if is_pre_invocation and isinstance(prompt_text, str) and prompt_text else None
     raw_steps = payload.get("initialNumSteps") if is_pre_invocation else None
     init_steps = raw_steps if isinstance(raw_steps, int) and not isinstance(raw_steps, bool) and raw_steps >= 0 else None
+    turn_signals = classify_turn_signals(prompt_text)
     if action == "activate":
         if not ensure_state_directories(plugin_data):
             return None
@@ -713,6 +828,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         str(current.get("createdAt")),
                         last_prompt_hash=prompt_hash,
                         last_initial_num_steps=init_steps,
+                        consecutive_fix_turns=_current_fix_turns(current),
                     )
                     return context_output(event, STICKY_CONTEXT)
                 if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
@@ -726,8 +842,10 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         str(current.get("createdAt")),
                         last_prompt_hash=prompt_hash,
                         last_initial_num_steps=init_steps,
+                        consecutive_fix_turns=_current_fix_turns(current),
                     )
                 return None
+        init_fix_turns = 1 if ("debug" in turn_signals or "perf" in turn_signals) else 0
         _refresh_state(
             targets,
             fingerprint,
@@ -738,6 +856,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             None if not current else str(current.get("createdAt")),
             last_prompt_hash=prompt_hash,
             last_initial_num_steps=init_steps,
+            consecutive_fix_turns=init_fix_turns,
         )
         return context_output(
             event,
@@ -751,7 +870,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
     if is_pre_invocation:
         prev_steps = current.get("lastInitialNumSteps")
         compacted = isinstance(init_steps, int) and isinstance(prev_steps, int) and init_steps < prev_steps
-        if not compacted and prompt_hash is not None and current.get("lastPromptHash") == prompt_hash:
+        same_prompt = prompt_hash is not None and current.get("lastPromptHash") == prompt_hash
+        if not compacted and same_prompt:
             if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
                 _refresh_state(
                     targets,
@@ -763,8 +883,10 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     str(current.get("createdAt")),
                     last_prompt_hash=prompt_hash,
                     last_initial_num_steps=init_steps,
+                    consecutive_fix_turns=_current_fix_turns(current),
                 )
             return None
+        next_fix_turns = _current_fix_turns(current) if same_prompt else _next_fix_turns(current, turn_signals)
         _refresh_state(
             targets,
             fingerprint,
@@ -775,10 +897,23 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             str(current.get("createdAt")),
             last_prompt_hash=prompt_hash,
             last_initial_num_steps=init_steps,
+            consecutive_fix_turns=next_fix_turns,
         )
-        return context_output(event, STICKY_CONTEXT if compacted else STICKY_CONTEXT_COMPACT)
-    _refresh_state(targets, fingerprint, binding, str(current["activationId"]), _monotonic_now_ms(current, now_ms), persisted_event, str(current.get("createdAt")))
-    return context_output(event, STICKY_CONTEXT_COMPACT)
+        if compacted:
+            return context_output(event, STICKY_CONTEXT)
+        return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
+    next_fix_turns = _next_fix_turns(current, turn_signals)
+    _refresh_state(
+        targets,
+        fingerprint,
+        binding,
+        str(current["activationId"]),
+        _monotonic_now_ms(current, now_ms),
+        persisted_event,
+        str(current.get("createdAt")),
+        consecutive_fix_turns=next_fix_turns,
+    )
+    return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
 
 
 def run_self_test() -> None:
