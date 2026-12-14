@@ -19,6 +19,7 @@ from state_lock import bounded_file_binding
 
 LEVELS = ("low", "medium", "high")
 WORK_KINDS = ("read-only", "writable")
+DEFAULT_MAX_WORKERS = 5
 MAX_RECEIPT_BYTES = 64 * 1024
 MAX_IDENTITY_LENGTH = 512
 MAX_EVIDENCE_FILE_BYTES = 64 * 1024 * 1024
@@ -333,6 +334,7 @@ def select_team_shape(
     expected_plan_digest: str | None = None,
     expected_integration_owner: str | None = None,
     expected_units: set[str] | None = None,
+    max_workers_ceiling: int = DEFAULT_MAX_WORKERS,
 ) -> dict[str, Any]:
     """Return a deterministic topology without granting execution authority."""
     if work_kind not in WORK_KINDS:
@@ -352,7 +354,10 @@ def select_team_shape(
 
     capacity = positive_integer(worker_capacity, "worker_capacity")
     budget = positive_integer(worker_budget, "worker_budget")
-    bounded_limit = min(capacity, budget)
+    ceiling = positive_integer(max_workers_ceiling, "max_workers_ceiling")
+    requested_limit = min(capacity, budget)
+    bounded_limit = min(requested_limit, ceiling)
+    budget_clamped = requested_limit > ceiling
     risk_requires_adversarial = uncertainty == "high" or consequence == "high"
     receipt_summary = None
     if parallel_gate_receipt is not None:
@@ -376,8 +381,13 @@ def select_team_shape(
 
     reasons = [
         f"work is {work_kind}",
-        f"worker limit is bounded by observed capacity {capacity} and explicit budget {budget}",
+        f"worker limit is bounded by observed capacity {capacity}, explicit budget {budget}, and concurrency ceiling {ceiling}",
     ]
+    if budget_clamped:
+        reasons.append(
+            f"worker limit clamped from {requested_limit} to concurrency ceiling {ceiling}; "
+            "raise --max-workers-ceiling only with explicit cost and isolation approval"
+        )
     pattern = "iterative"
     worker_limit = 1
 
@@ -412,6 +422,8 @@ def select_team_shape(
         "schema_version": 1,
         "pattern": pattern,
         "worker_limit": worker_limit,
+        "max_workers_ceiling": ceiling,
+        "budget_clamped": budget_clamped,
         "serial_fallback": pattern == "iterative",
         "reasons": reasons,
         "handoff_fields": list(HANDOFF_FIELDS),
@@ -540,6 +552,39 @@ def self_test() -> None:
         **{**common, "work_kind": "read-only", "worker_capacity": 2, "writable_gates_passed": False}
     )
     assert read_only["pattern"] == "distributed" and read_only["worker_limit"] == 2
+    assert read_only["budget_clamped"] is False and read_only["max_workers_ceiling"] == DEFAULT_MAX_WORKERS
+
+    clamped = select_team_shape(
+        **{
+            **common,
+            "work_kind": "read-only",
+            "worker_capacity": 50,
+            "worker_budget": 50,
+            "writable_gates_passed": False,
+        }
+    )
+    assert clamped["pattern"] == "distributed" and clamped["worker_limit"] == DEFAULT_MAX_WORKERS
+    assert clamped["budget_clamped"] is True
+
+    raised = select_team_shape(
+        **{
+            **common,
+            "work_kind": "read-only",
+            "worker_capacity": 8,
+            "worker_budget": 8,
+            "writable_gates_passed": False,
+            "max_workers_ceiling": 8,
+        }
+    )
+    assert raised["pattern"] == "distributed" and raised["worker_limit"] == 8
+    assert raised["budget_clamped"] is False
+
+    try:
+        select_team_shape(**{**common, "max_workers_ceiling": 0})
+    except TeamShapeError:
+        pass
+    else:
+        raise AssertionError("zero max_workers_ceiling was accepted")
 
     try:
         select_team_shape(**{**common, "worker_budget": 0})
@@ -577,6 +622,7 @@ def parser() -> argparse.ArgumentParser:
     command.add_argument("--stable-verifier", type=parse_boolean)
     command.add_argument("--worker-capacity", type=int)
     command.add_argument("--worker-budget", type=int)
+    command.add_argument("--max-workers-ceiling", type=int, default=DEFAULT_MAX_WORKERS)
     command.add_argument("--writable-gates-passed", type=parse_boolean)
     command.add_argument("--parallel-gate-receipt", type=Path)
     command.add_argument(
@@ -632,6 +678,7 @@ def main() -> int:
             expected_plan_digest=args.plan_digest,
             expected_integration_owner=args.integration_owner,
             expected_units=set(args.unit) if args.unit else None,
+            max_workers_ceiling=args.max_workers_ceiling,
         )
     except TeamShapeError as error:
         command.error(str(error))

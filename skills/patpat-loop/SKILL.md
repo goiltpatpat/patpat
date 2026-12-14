@@ -24,7 +24,7 @@ For `/patpat <natural language>` in any language, run 4 silent steps before disp
 1. **Decode & ground:** Turn vague or non-English/code-switched asks (e.g. Thai + English) into an English objective (`Goal`, `Targets`, `Pass/fail check`), inspecting the repo first.
 2. **Calibrate uncertainty:** Inspect first if repo evidence answers it; infer reversible local defaults; ask **one** question with a recommended default only for irreversible, security, or divergent product forks.
 3. **Mirror register:** Reply in the user's language and code-switching style, keeping identifiers intact and internal labels (`Shape 0/1/2`, `Tier 2`, `ontology`) silent. On non-trivial work, put goal + smallest move on line 1 (carry into briefs, PR `## Why`, report).
-4. **Surface risks:** Flag any material downstream risk found during inspection (broken caller, missing auth, schema mismatch) in one sentence with `file:line`.
+4. **Surface risks & scope drift:** Flag any material downstream risk found during inspection (broken caller, missing auth, schema mismatch) in one sentence with `file:line`; if a new prompt contradicts the active goal or architecture, ask once whether to pivot, split a phase, or keep scope.
 
 Enforce outcomes, proof surfaces, and gates—not reasoning cages. Triggers: Code -> shape first · Cross-boundary -> `patpat-architect` · Contested -> `patpat-interrogate` · Perf -> `references/benchmark-checklist.md` · Vague -> restate plainly.
 

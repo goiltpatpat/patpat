@@ -62,6 +62,7 @@ def run_self_test(hook: Any | None = None) -> None:
         "/patpat ปิด PR นี้ที",
         "/patpat ปิด issue #42",
         "/patpat ปิดโหมด debug",
+        "/patpat fix the bug in patpat_loop_state.py that handles /patpat off.",
     )
     for prompt in affirmative:
         if m.classify_prompt(prompt) != "activate":
@@ -100,6 +101,12 @@ def run_self_test(hook: Any | None = None) -> None:
         "ช่วยอธิบาย /patpat หน่อย",
         "ไม่ต้องปิด /patpat นะ",
         "อย่าปิด /patpat",
+        "Don't run /patpat off",
+        "Explain /patpat off",
+        "Can you explain /patpat off",
+        "Add a regression test for /patpat off.",
+        "อธิบาย /patpat off",
+        "Check `/patpat off` in docs",
     )
     for prompt in inactive:
         if m.classify_prompt(prompt) != "inactive":
