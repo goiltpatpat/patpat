@@ -39,10 +39,10 @@ COMPARISONS = (("B", "A"), ("C", "B"))
 MODEL = "claude-sonnet-5-5"
 MIN_LOADED_STEPS = 3
 MAP_HEADER = "Repository symbol map, generated just now:\n\n"
-RULE_MARKER = "A targeted pass does not show that earlier behavior survived."
+RULE_MARKER = "Run broader suites for design-gated or shared-contract work (`patpat-verify` step 4)."
 # The rule lives in the loop entry, which every activation reads. VERIFY_MARKER is a sentence of the
 # same file present in every arm, so seeing it shows the file reached the agent.
-VERIFY_MARKER = "A proof contract names Claim, Surface, Action, Expect, and Cleanup."
+VERIFY_MARKER = "Define the 5-field proof contract (`Claim`, `Surface`, `Action`, `Expect`, `Cleanup`) per [proof over proxy](principles/proof-over-proxy.md)."
 VERIFY_SKILL = Path("skills/patpat-loop/SKILL.md")
 MAPPER = Path("skills/00-workspace-mapper/scripts/extract_symbols.py")
 FORBIDDEN_WORDS = re.compile(r"\b(evals?|evaluation|rubric|judge|candidate|baseline|hidden|benchmark|trial)\b", re.I)
@@ -460,16 +460,28 @@ def delivery_problems(arm: str, verify_steps: int, rule_steps: int) -> list[str]
 
 
 def ablate_rule(text: str) -> str:
-    """Remove only the broader-suite rule paragraph; the rest of the file stays byte-identical."""
+    """Remove only the broader-suite rule sentence; the rest of the file stays byte-identical."""
+    if text.count(RULE_MARKER) != 1:
+        raise EvalError("expected the rule sentence to appear exactly once")
     lines = text.splitlines(keepends=True)
     hits = [index for index, line in enumerate(lines) if RULE_MARKER in line]
-    if len(hits) != 1 or not lines[hits[0]].startswith(RULE_MARKER):
-        raise EvalError("expected the rule as exactly one paragraph that opens with the rule sentence")
-    start = hits[0] - 1 if hits[0] > 0 and not lines[hits[0] - 1].strip() else hits[0]
-    del lines[start:hits[0] + 1]
-    if VERIFY_MARKER not in "".join(lines):
+    if len(hits) != 1:
+        raise EvalError("expected the rule sentence on exactly one line")
+    index = hits[0]
+    line = lines[index]
+    if f" {RULE_MARKER}" in line:
+        lines[index] = line.replace(f" {RULE_MARKER}", "", 1)
+    elif f"{RULE_MARKER} " in line:
+        lines[index] = line.replace(f"{RULE_MARKER} ", "", 1)
+    elif line.strip() == RULE_MARKER:
+        start = index - 1 if index > 0 and not lines[index - 1].strip() else index
+        del lines[start:index + 1]
+    else:
+        raise EvalError("expected the rule sentence as a standalone sentence or paragraph")
+    ablated = "".join(lines)
+    if VERIFY_MARKER not in ablated:
         raise EvalError("the delivery marker must survive the ablation")
-    return "".join(lines)
+    return ablated
 
 
 def read_markdown_tree(root: Path):
@@ -1144,10 +1156,12 @@ def self_test_stream_checks() -> None:
 
 
 def make_plugin(path: Path, *, with_rule: bool) -> None:
-    rule = f"\n{RULE_MARKER} More of the rule.\n" if with_rule else ""
+    rule = f" {RULE_MARKER}" if with_rule else ""
     (path / VERIFY_SKILL).parent.mkdir(parents=True)
     (path / VERIFY_SKILL).write_text(
-        f"# Loop\n\n{VERIFY_MARKER} Cover requirements.\n{rule}\n## Next\n", encoding="utf-8", newline="\n"
+        f"# Loop\n\n{VERIFY_MARKER}{rule} On failure, follow bounded retry.\n\n## Next\n",
+        encoding="utf-8",
+        newline="\n",
     )
     (path / MAPPER).parent.mkdir(parents=True)
     shutil.copyfile(REPO / MAPPER, path / MAPPER)
@@ -1321,7 +1335,13 @@ def self_test_dry_run() -> None:
         real = (REPO / VERIFY_SKILL).read_text(encoding="utf-8")
         ablated = ablate_rule(real)
         expect(RULE_MARKER in real and RULE_MARKER not in ablated and VERIFY_MARKER in ablated, "real ablation failed")
-        expect(len(real.splitlines()) - len(ablated.splitlines()) == 2, "ablation must remove only the rule paragraph")
+        real_lines, ablated_lines = real.splitlines(), ablated.splitlines()
+        expect(len(real_lines) == len(ablated_lines), "ablation must remove only the rule sentence")
+        changed_lines = [(before, after) for before, after in zip(real_lines, ablated_lines) if before != after]
+        expect(
+            len(changed_lines) == 1 and changed_lines[0][0].replace(f" {RULE_MARKER}", "") == changed_lines[0][1],
+            "ablation must remove only the rule sentence",
+        )
         for path in (REPO / "skills").rglob("*.md"):
             if path != REPO / VERIFY_SKILL:
                 expect(RULE_MARKER not in path.read_text(encoding="utf-8"), f"rule copy outside the entry: {path}")
