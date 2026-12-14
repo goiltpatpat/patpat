@@ -54,10 +54,8 @@ def run_self_test(hook: Any | None = None) -> None:
         "/patpat 認証バグを修正して",
         "/patpat 修复超时问题",
         "$patpat 로그인 버그 수정",
-        # Multilingual/casual lead-ins and Thai task-verb false-disable guards
-        "ช่วย /patpat แก้บั๊กนี้หน่อย",
-        "รบกวน /patpat เช็คโค้ดนี้ที",
-        "ลองใช้ /patpat ออกแบบ API",
+        "/patpat أصلح خطأ المصادقة",
+        # Canonical English lead-ins and non-English task-verb false-disable guards
         "Let's /patpat fix this",
         "Go ahead and /patpat fix this",
         "/patpat ปิดบั๊ก login นี้ที",
@@ -119,6 +117,9 @@ def run_self_test(hook: Any | None = None) -> None:
         "/patpat:patpat off",
         "/patpat off สำหรับคำถามนี้",
         "/patpat stop ありがとう",
+        "/patpat off 谢谢",
+        "/patpat off 감사합니다",
+        "/patpat disable شكرا",
         "Hey, /patpat off",
         # Canonical English explicit opt-out
         "disable /patpat",
@@ -132,17 +133,6 @@ def run_self_test(hook: Any | None = None) -> None:
         "Hey, stop using /patpat-loop and just explain X",
         "Can you exit patpat?",
         "opt out of patpat for now",
-        # Thai explicit opt-out
-        "ปิด /patpat",
-        "ปิด patpat ก่อน",
-        "ปิด /patpat ด้วย",
-        "ปิด /patpat หน่อย",
-        "ปิด /patpat เลย",
-        "หยุดใช้ /patpat",
-        "เลิกใช้ patpat",
-        "/patpat ปิด",
-        "/patpat ปิดโหมด",
-        "/patpat หยุดใช้",
     )
     for prompt in disable_prompts:
         if m.classify_prompt(prompt) != "disable":
@@ -697,6 +687,147 @@ def run_self_test(hook: Any | None = None) -> None:
         )
         if cli_bad.returncode != 0 or cli_bad.stdout.strip() != "{}":
             raise AssertionError(f"CLI --format antigravity malformed stdin must fail open: rc={cli_bad.returncode} out={cli_bad.stdout!r}")
+
+        # --clear API and CLI tests: session-scoped, workspace-scoped, idempotency, and boundary safety
+        clear_proj_a = str(Path(directory) / "clear-proj-a")
+        clear_proj_b = str(Path(directory) / "clear-proj-b")
+        if m.clear_sticky_state(plugin_data="", session_id="any") != 0:
+            raise AssertionError("--clear with empty plugin_data must be a no-op")
+        if m.clear_sticky_state(str(Path(directory) / "nonexistent-data"), cwd=clear_proj_a) != 0:
+            raise AssertionError("--clear on missing state directory must be idempotent")
+        if (Path(directory) / "nonexistent-data").exists():
+            raise AssertionError("--clear must not create state directories")
+
+        # 1. Clear by --session-id + --cwd guard + idempotency
+        sess_a = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "clear-session-a",
+            "cwd": clear_proj_a,
+            "prompt": "/patpat work on A",
+        }
+        if not m.handle_hook(sess_a, plugin_data=plugin_data, now_ms=400_000):
+            raise AssertionError("failed to activate clear-session-a")
+        if m.clear_sticky_state(plugin_data, session_id="clear-session-a", cwd=clear_proj_b) != 0:
+            raise AssertionError("--clear with mismatched --cwd must not clear another workspace's session")
+        if not m.handle_hook({**sess_a, "prompt": "still active"}, plugin_data=plugin_data, now_ms=400_500):
+            raise AssertionError("mismatched --cwd clear unexpectedly deactivated session")
+        if m.clear_sticky_state(plugin_data, session_id="clear-session-a", cwd=clear_proj_a) != 1:
+            raise AssertionError("--clear with matching --session-id and --cwd did not clear active state")
+        if m.clear_sticky_state(plugin_data, session_id="clear-session-a", cwd=clear_proj_a) != 0:
+            raise AssertionError("repeated --clear must be idempotent")
+        if m.handle_hook({**sess_a, "prompt": "after clear"}, plugin_data=plugin_data, now_ms=401_000) is not None:
+            raise AssertionError("UserPromptSubmit emitted sticky context after --clear")
+
+        # 2. Clear by --cwd across multiple sessions (UserPromptSubmit + Antigravity PreInvocation) without touching other workspaces
+        sess_a2 = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "clear-session-a2",
+            "cwd": clear_proj_a,
+            "prompt": "/patpat work on A2",
+        }
+        agy_a = {
+            "hookEventName": "PreInvocation",
+            "conversationId": "clear-agy-a",
+            "workspacePaths": [clear_proj_a],
+            "invocationNum": 0,
+            "initialNumSteps": 0,
+            "lastUserInput": "/patpat agy work on A",
+        }
+        sess_b = {
+            "hook_event_name": "UserPromptSubmit",
+            "session_id": "clear-session-b",
+            "cwd": clear_proj_b,
+            "prompt": "/patpat work on B",
+        }
+        for p in (sess_a2, agy_a, sess_b):
+            if not m.handle_hook(p, plugin_data=plugin_data, now_ms=402_000):
+                raise AssertionError(f"failed to activate workspace clear fixture: {p!r}")
+        if m.clear_sticky_state(plugin_data, cwd=clear_proj_a) != 2:
+            raise AssertionError("--clear --cwd did not clear both active sessions in workspace A")
+        if m.handle_hook({**sess_a2, "prompt": "after cwd clear"}, plugin_data=plugin_data, now_ms=403_000) is not None:
+            raise AssertionError("UserPromptSubmit remained active after workspace --clear")
+        if m.handle_hook({**agy_a, "initialNumSteps": 5, "lastUserInput": "after cwd clear"}, plugin_data=plugin_data, now_ms=403_000) is not None:
+            raise AssertionError("Antigravity PreInvocation remained active after workspace --clear")
+        if not m.handle_hook({**sess_b, "prompt": "still active in B"}, plugin_data=plugin_data, now_ms=403_000):
+            raise AssertionError("workspace --clear for A unexpectedly cleared workspace B")
+
+        # 3. Path traversal safety & unowned file preservation
+        outside_sentinel = Path(directory) / "sentinel.json"
+        outside_sentinel.write_text('{"keep": true}\n', encoding="utf-8")
+        if m.clear_sticky_state(plugin_data, session_id="../../sentinel") != 0:
+            raise AssertionError("path-traversal session id should not match or delete anything")
+        if outside_sentinel.read_text(encoding="utf-8") != '{"keep": true}\n':
+            raise AssertionError("--clear touched a file outside its state directory")
+        if unowned.read_text(encoding="utf-8") != "{}\n":
+            raise AssertionError("--clear removed an unowned file inside sessions/")
+
+        # 4. Redirected state directory safety for --clear
+        with tempfile.TemporaryDirectory(prefix="patpat-clear-redirect-") as redirect_root:
+            redirect_base = Path(redirect_root) / "plugin-data"
+            redirect_base.mkdir()
+            outside_dir = Path(redirect_root) / "outside"
+            (outside_dir / "sessions").mkdir(parents=True)
+            (outside_dir / "receipts").mkdir(parents=True)
+            victim_key = m.session_key("redirect-clear")
+            assert victim_key
+            victim_file = outside_dir / "sessions" / f"{victim_key}.json"
+            victim_file.write_text(json.dumps({"projectFingerprint": m.project_fingerprint(clear_proj_a)}) + "\n", encoding="utf-8")
+            create_directory_redirect(redirect_base / "patpat-loop", outside_dir)
+            if m.clear_sticky_state(str(redirect_base), session_id="redirect-clear") != 0:
+                raise AssertionError("--clear followed redirected patpat-loop directory by session-id")
+            if m.clear_sticky_state(str(redirect_base), cwd=clear_proj_a) != 0:
+                raise AssertionError("--clear followed redirected patpat-loop directory by cwd")
+            if not victim_file.exists():
+                raise AssertionError("--clear deleted a file through a redirected state directory")
+
+        # 5. Subprocess CLI --clear (session-id + cwd + PreInvocation post-clear check)
+        cli_clear_sess = subprocess.run(
+            [sys.executable, str(script_path), "--clear", "--session-id", "clear-session-b"],
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_clear_sess.returncode != 0 or json.loads(cli_clear_sess.stdout) != {"cleared": 1}:
+            raise AssertionError(f"CLI --clear --session-id failed: rc={cli_clear_sess.returncode} out={cli_clear_sess.stdout!r} err={cli_clear_sess.stderr!r}")
+        cli_clear_idem = subprocess.run(
+            [sys.executable, str(script_path), "--clear", "--session-id", "clear-session-b"],
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_clear_idem.returncode != 0 or json.loads(cli_clear_idem.stdout) != {"cleared": 0}:
+            raise AssertionError(f"CLI --clear idempotent call failed: rc={cli_clear_idem.returncode} out={cli_clear_idem.stdout!r}")
+        cli_agy_act = subprocess.run(
+            [sys.executable, str(script_path), "--format=antigravity"],
+            input=json.dumps({**agy_base, "conversationId": "agy-cli-clear", "invocationNum": 0, "initialNumSteps": 0, "lastUserInput": "/patpat verify"}),
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_agy_act.returncode != 0 or "injectSteps" not in cli_agy_act.stdout:
+            raise AssertionError(f"CLI --format=antigravity setup for --clear failed: rc={cli_agy_act.returncode} out={cli_agy_act.stdout!r}")
+        cli_clear_agy = subprocess.run(
+            [sys.executable, str(script_path), "--clear", "--cwd", agy_base["workspacePaths"][0]],
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_clear_agy.returncode != 0 or json.loads(cli_clear_agy.stdout) != {"cleared": 1}:
+            raise AssertionError(f"CLI --clear --cwd for agy-cli-clear failed: rc={cli_clear_agy.returncode} out={cli_clear_agy.stdout!r}")
+        cli_agy_after = subprocess.run(
+            [sys.executable, str(script_path), "--format=antigravity"],
+            input=json.dumps({**agy_base, "conversationId": "agy-cli-clear", "invocationNum": 0, "initialNumSteps": 5, "lastUserInput": "follow up after clear"}),
+            text=True,
+            capture_output=True,
+            env=cli_env,
+            check=False,
+        )
+        if cli_agy_after.returncode != 0 or cli_agy_after.stdout.strip() != "{}":
+            raise AssertionError(f"Antigravity PreInvocation emitted context after CLI --clear: rc={cli_agy_after.returncode} out={cli_agy_after.stdout!r}")
     print("Patpat loop sticky-hook self-test passed.")
 
 

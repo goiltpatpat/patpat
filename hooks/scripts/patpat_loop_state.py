@@ -24,15 +24,14 @@ MAX_STDIN_BYTES = 256 * 1024
 ACTIVATION_ID = re.compile(r"^[0-9a-f]{64}$")
 STATE_FILENAME = re.compile(r"^[0-9a-f]{64}\.json$")
 # Two-layer language-agnostic design: this deterministic hook matches universal
-# explicit syntax (`/` or `$` tokens + canonical English/Thai triggers) across
-# languages, while pure natural-language semantic opt-out is interpreted by the
-# LLM per operating-protocol.md.
+# explicit syntax (`/` or `$` tokens + canonical English triggers) across
+# languages, while natural-language opt-out in any language is interpreted by
+# the LLM per operating-protocol.md (which can clear sticky state via --clear).
 _POLITE_PREFIX = (
     r"(?:(?:hey|hi|hello|yo|ok|okay|alright|sure|thanks|thank\s+you)\b[\s,!:;-]*)*"
     r"(?:(?:please|plz|pls)\b[\s,]*|"
     r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)|"
-    r"(?:let'?s|go\s+ahead\s+and)\s+|"
-    r"(?:(?:ช่วย|รบกวน|ฝาก|ขอให้|ลอง)(?:\s*ใช้)?\s*))*"
+    r"(?:let'?s|go\s+ahead\s+and)\s+)*"
 )
 _PATPAT_TOKEN = r"(?:/|\$)(?:patpat:)?patpat(?:-loop)?"
 DIRECT_ACTIVATION = re.compile(
@@ -50,11 +49,7 @@ USE_ACTIVATION = re.compile(
 DISABLE = re.compile(
     rf"^\s*{_POLITE_PREFIX}"
     r"(?:"
-    rf"{_PATPAT_TOKEN}\s+(?:"
-    r"(?:off|stop|disable|deactivate|exit|ปิดการใช้งาน|หยุดใช้|เลิกใช้)(?=$|[\s.,!?;:]|ก่อน|ชั่วคราว|สำหรับ|ที|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย)"
-    r"|"
-    r"ปิด(?:โหมด)?(?=$|[.,!?;:]|\s*(?:ก่อน|ชั่วคราว|สำหรับ|ที(?=$|[\s.,!?;:]|นะ|ครับ|ค่ะ)|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย))"
-    r")"
+    rf"{_PATPAT_TOKEN}\s+(?:off|stop|disable|deactivate|exit)(?=$|[\s.,!?;:])"
     r"|"
     r"(?:(?:disable|deactivate|exit)\s+|"
     r"leave\s+(?!(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?\s+(?:active|on|enabled|alone|running|in\s+place)\b)|"
@@ -62,9 +57,6 @@ DISABLE = re.compile(
     r"(?:turn|switch)\s+off\s+|"
     r"opt\s+out(?:\s+of)?\s+)"
     r"(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?(?=$|[\s.,!?;:])(?!\s+from\b)"
-    r"|"
-    r"(?:ปิด(?:โหมด|การใช้งาน|ใช้งาน|ใช้)?|หยุดใช้|เลิกใช้)\s*(?:โหมด\s*)?"
-    r"(?:/|\$)?(?:patpat:)?patpat(?:-loop)?(?=$|[\s.,!?;:]|ก่อน|ชั่วคราว|สำหรับ|ที|นะ|ครับ|ค่ะ|ด้วย|หน่อย|เลย)"
     r")",
     re.IGNORECASE,
 )
@@ -285,22 +277,108 @@ def read_json(target: Path, maximum: int = MAX_STATE_BYTES) -> dict[str, Any] | 
     return value if isinstance(value, dict) else None
 
 
-def remove_state_path(target: Path) -> None:
+def remove_state_path(target: Path) -> bool:
     """Remove only the state entry itself; never follow a replacement link."""
     binding = _state_directory_binding(target.parent)
     if binding is None or STATE_FILENAME.fullmatch(target.name) is None:
-        return
+        return False
     try:
         metadata = target.lstat()
     except (FileNotFoundError, OSError):
-        return
+        return False
     if _state_directory_binding(target.parent) != binding:
-        return
+        return False
     if stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode):
         try:
             target.unlink()
+            return True
         except OSError:
-            pass
+            return False
+    return False
+
+
+def _project_fingerprints(cwd: object) -> set[str]:
+    if not isinstance(cwd, str) or not cwd or len(cwd) > 4096 or "\0" in cwd:
+        return set()
+    candidates = {cwd}
+    try:
+        candidates.add(os.path.abspath(cwd))
+        candidates.add(str(Path(cwd).resolve()))
+    except (OSError, RuntimeError, ValueError):
+        pass
+    fingerprints: set[str] = set()
+    for candidate in candidates:
+        fp = project_fingerprint(candidate)
+        if fp:
+            fingerprints.add(fp)
+    return fingerprints
+
+
+def clear_sticky_state(
+    plugin_data: str | None = None,
+    *,
+    session_id: object = None,
+    cwd: object = None,
+) -> int:
+    """Safely clear active sticky state inside the hook's own state directory."""
+    resolved_data = plugin_data if plugin_data is not None else resolve_plugin_data()
+    if not isinstance(resolved_data, str) or not resolved_data:
+        return 0
+    if session_id is not None:
+        targets = state_paths(resolved_data, session_id)
+        if not targets:
+            return 0
+        if cwd is not None:
+            fingerprints = _project_fingerprints(cwd)
+            if not fingerprints:
+                return 0
+            state = read_json(targets["state"])
+            receipt = read_json(targets["receipt"])
+            matched = any(
+                isinstance(entry, dict) and entry.get("projectFingerprint") in fingerprints
+                for entry in (state, receipt)
+            )
+            if not matched:
+                return 0
+        removed_state = remove_state_path(targets["state"])
+        removed_receipt = remove_state_path(targets["receipt"])
+        return 1 if (removed_state or removed_receipt) else 0
+
+    effective_cwd = cwd if cwd is not None else os.getcwd()
+    fingerprints = _project_fingerprints(effective_cwd)
+    if not fingerprints:
+        return 0
+    try:
+        root = Path(resolved_data).resolve() / "patpat-loop"
+    except (OSError, RuntimeError, ValueError):
+        return 0
+    sessions_dir = root / "sessions"
+    receipts_dir = root / "receipts"
+    cleared_keys: set[str] = set()
+    for folder_dir in (sessions_dir, receipts_dir):
+        binding = _state_directory_binding(folder_dir)
+        if binding is None:
+            continue
+        try:
+            paths = tuple(folder_dir.iterdir())
+        except OSError:
+            continue
+        if _state_directory_binding(folder_dir) != binding:
+            continue
+        for path in paths:
+            if (
+                STATE_FILENAME.fullmatch(path.name) is None
+                or _state_directory_binding(folder_dir) != binding
+            ):
+                continue
+            value = read_json(path)
+            if not value or value.get("projectFingerprint") not in fingerprints:
+                continue
+            removed_state = remove_state_path(sessions_dir / path.name)
+            removed_receipt = remove_state_path(receipts_dir / path.name)
+            if removed_state or removed_receipt:
+                cleared_keys.add(path.name)
+    return len(cleared_keys)
 
 
 def normalize_event(payload: dict[str, Any]) -> str:
@@ -767,6 +845,26 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument(
+        "--clear",
+        action="store_true",
+        help="Clear active sticky state for --session-id and/or --cwd (defaults to current working directory).",
+    )
+    parser.add_argument(
+        "--session-id",
+        default=None,
+        help="Session or conversation ID to clear with --clear.",
+    )
+    parser.add_argument(
+        "--cwd",
+        default=None,
+        help="Workspace directory to match when clearing sticky state with --clear.",
+    )
+    parser.add_argument(
+        "--plugin-data",
+        default=None,
+        help="Override plugin data directory (defaults to PLUGIN_DATA/GROK_PLUGIN_DATA/CLAUDE_PLUGIN_DATA).",
+    )
+    parser.add_argument(
         "--format",
         choices=("generic", "antigravity"),
         default="generic",
@@ -775,6 +873,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.self_test:
         run_self_test()
+        return 0
+    if args.clear:
+        cleared = clear_sticky_state(
+            plugin_data=args.plugin_data,
+            session_id=args.session_id,
+            cwd=args.cwd,
+        )
+        json.dump({"cleared": cleared}, sys.stdout)
+        sys.stdout.write("\n")
         return 0
     antigravity_mode = args.format == "antigravity"
     payload = decode_payload(sys.stdin.buffer.read(MAX_STDIN_BYTES + 1))
