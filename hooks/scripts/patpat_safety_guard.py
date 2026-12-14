@@ -504,7 +504,8 @@ def _check_bash_plugin_cache_write(argv: list[str]) -> str | None:
         if is_plugin_cache_path(token):
             return (
                 f"Blocked by Patpat safety guard: refusing to modify installed plugin cache path via `{exe}` "
-                "(.out-of-scope/plugin-cache-self-edit.md)."
+                "(.out-of-scope/plugin-cache-self-edit.md). "
+                "For read-only inspection, use read_file, cat, diff, rg, or ls instead."
             )
     return None
 
