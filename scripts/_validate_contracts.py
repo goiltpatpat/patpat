@@ -209,7 +209,7 @@ LOCAL_PROOF_CLOSURE_BLOCK = """## Proof closure
 Define the five-field proof contract before any mutation. Close mutating work with:
 
 - Always: [`patpat-verify`](../patpat-verify/SKILL.md), using authoritative evidence.
-- When required: [`patpat-review`](../patpat-review/SKILL.md) for delivery intent, auth/security/billing/secrets, architecture or cross-cutting scope, durable-run LEARN or REPORT, land/merge, or another operating-protocol review gate.
+- When required: [`patpat-review`](../patpat-review/SKILL.md) for delivery intent, auth/security/billing/secrets, schema/migration, architecture or cross-cutting scope, durable-run LEARN or REPORT, land/merge, or another operating-protocol review gate.
 
 For clear, bounded, reversible local work with none of those review requirements, proceed from verification to REPORT without independent review."""
 READ_ONLY_BOUNDARY_BLOCK = """## Mutation boundary
@@ -227,8 +227,11 @@ NON_PRODUCTION_DEPLOY_SENTENCE = (
 PINNED_BOUNDARY_SENTENCES = (
     (
         Path("skills/patpat-loop/references/operating-protocol.md"),
-        (NON_PRODUCTION_DEPLOY_SENTENCE,),
-        "non-production deploy contract",
+        (
+            NON_PRODUCTION_DEPLOY_SENTENCE,
+            "auth/billing/secrets/schema/migration/architecture/cross-cutting",
+        ),
+        "non-production deploy and schema-migration review contract",
     ),
     (
         Path("skills/patpat-loop/SKILL.md"),

@@ -66,7 +66,7 @@ STICKY_CONTEXT = (
     "A task is design-gated when it adds, removes, swaps, or major-bumps a direct runtime dependency, SDK, or service provider, "
     "or changes auth, permissions, secrets, billing, schema, public contracts, or CI/release/deploy: "
     "resolve design through patpat-architect. "
-    "Auth, billing, secrets, architecture, or cross-cutting work needs independent review before reporting. "
+    "Auth, billing, secrets, schema/migration, architecture, or cross-cutting work needs independent review before reporting. "
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
@@ -78,7 +78,7 @@ STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol; re-classify new tasks; "
     "skip re-reading loaded skills/playbooks; mirror the user's language and keep internal labels silent). "
     "Proof before edit; design-gate deps/auth/schema/contracts/CI; "
-    "review high-risk/cross-cutting work; commit/PR needs delivery intent; merge needs explicit \"land\"/\"merge\"."
+    "review schema/migration & high-risk/cross-cutting work; commit/PR needs delivery intent; merge needs explicit \"land\"/\"merge\"."
 )
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
