@@ -75,11 +75,10 @@ STICKY_CONTEXT = (
     "Mirror the user's language and register; keep internal Patpat labels silent."
 )
 STICKY_CONTEXT_COMPACT = (
-    "Patpat Loop is active this session (follow operating protocol; re-classify new tasks; "
-    "reuse loaded files, load unread matched specialists; mirror the user's language and keep internal labels silent). "
-    "Proof before edit (5 fields); verify on authoritative surface; design-gate deps/auth/schema/contracts/CI; "
-    "review schema/migration & high-risk/cross-cutting work; no implicit deploy; "
-    'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
+    "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language; "
+    "reuse loaded files, load unread specialists). Proof before edit; verify on authoritative surface (real browser for UI); "
+    "after 2+ fix/perf turns, diff recent commits & falsify premise; design-gate deps/auth/schema/contracts/CI; "
+    'review schema/migration & cross-cutting work; no implicit deploy; commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
 )
 MAX_CONTEXT_CHARS = 1200
 CIRCUIT_BREAKER_THRESHOLD = 2
@@ -88,12 +87,14 @@ CIRCUIT_BREAKER_CONTEXT = (
     "Diff your recent commits first, falsify your premise, verify on the live surface, "
     "and run independent review (patpat-review) before any commit/deploy."
 )
+# Two-layer language-agnostic signal design (consistent with PR #176):
+# Pure natural-language intent in any language is handled by the LLM via STICKY_CONTEXT_COMPACT;
+# these deterministic patterns only match universal technical/code/protocol tokens shared across languages.
 TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "debug",
         re.compile(
-            r"(?:\b(?:bugs?|broken|fails?|failing|failed|failures?|errors?|regressions?|crash(?:es|ed|ing)?|stuck|hang(?:s|ing)?|defects?|wrong|worse)\b"
-            r"|พัง|บั๊ก|บกพร่อง|แย่ลง|คุณภาพลดลง|ประสิทธิภาพลดลง|คะแนนลดลง|ไม่ทำงาน|ไม่สร้าง|ค้าง|วนคิด|ผิดพลาด)",
+            r"\b(?:bugs?|broken|fails?|failing|failed|failures?|errors?|exceptions?|traceback|regressions?|crash(?:es|ed|ing)?|stuck|hang(?:s|ing)?|defects?|http\s*[45]\d\d)\b",
             re.IGNORECASE,
         ),
         "Signal[debug]: read patpat-debug; inspect recent diff/commits first to find the earliest bad state.",
@@ -101,8 +102,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "perf",
         re.compile(
-            r"(?:\b(?:perf|performance|latency|slow|slower|faster|speed|optimi[sz](?:e|ed|ing|ation)|benchmarks?|bottlenecks?|throughput|timeouts?)\b"
-            r"|ช้า|เร็วขึ้น|ความเร็ว|ประสิทธิภาพ|คอขวด|หน่วง|ปรับจูน)",
+            r"\b(?:perf|performance|latency|slow|slower|faster|speed|optimi[sz](?:e|ed|ing|ation)|benchmarks?|bottlenecks?|throughput|timeouts?)\b",
             re.IGNORECASE,
         ),
         "Signal[perf]: read patpat-perf; measure real before/after; never cap or hack model defaults without live A/B proof.",
@@ -110,8 +110,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "ui",
         re.compile(
-            r"(?:\b(?:ui|ux|frontend|layout|css|responsive|mobile|browser|rendered|visual|design\s+guide)\b"
-            r"|หน้าเว็บ|มือถือ|หน้าจอ|ดีไซน์)",
+            r"\b(?:ui|ux|frontend|layout|css|dom|responsive|mobile|browser|rendered|visual|design\s+guide)\b",
             re.IGNORECASE,
         ),
         "Signal[ui]: verify live rendered UI in a real browser (unit tests alone are proxy, not proof).",
@@ -119,8 +118,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "delivery",
         re.compile(
-            r"(?:\b(?:commit|push|deploy|redeploy|restart\s+(?:prod|production|staging|live|service)|production|staging|preview|publish|release|pull\s+request|merge|land)\b"
-            r"|ขึ้น\s*live|อัปเดต\s*https?://|คอมมิต)",
+            r"(?:\b(?:commit|push|deploy|redeploy|restart\s+(?:prod|production|staging|live|service)|production|staging|preview|publish|release|pull\s+request|merge|land)\b|https?://)",
             re.IGNORECASE,
         ),
         'Signal[delivery]: require fresh real-surface verify + independent review (patpat-review) before commit/deploy; merge needs explicit "land"/"merge".',

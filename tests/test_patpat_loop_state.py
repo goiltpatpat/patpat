@@ -649,7 +649,8 @@ def run_self_test(hook: Any | None = None) -> None:
             if m.state_pair_is_valid(tampered, base_receipt, fp, sb, 301_800, m.DEFAULT_TTL_MS):
                 raise AssertionError(f"tampered optional state key accepted: {tampered!r}")
 
-        # Intent-aware dynamic turn signals (EN + TH) and anti-thrash circuit breaker.
+        # Language-agnostic dynamic turn signals (universal technical tokens embedded in any natural language)
+        # and anti-thrash circuit breaker, while pure natural-language turns in any language receive full compact guardrails.
         dyn_base = {
             "hookEventName": "PreInvocation",
             "conversationId": "agy-dyn-1",
@@ -660,9 +661,9 @@ def run_self_test(hook: Any | None = None) -> None:
             plugin_data=plugin_data,
             now_ms=400_000,
         )
-        # Turn 2: Thai perf + UI signal -> 1st fix/perf turn (no circuit breaker yet).
+        # Turn 2: Code-switched Thai + universal perf/UI tokens -> 1st fix/perf turn (no circuit breaker yet).
         dyn_t2 = m.handle_hook(
-            {**dyn_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "ปรับปรุงความเร็วและ UI หน้าเว็บมือถือครับ"},
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
             plugin_data=plugin_data,
             now_ms=401_000,
         )
@@ -673,7 +674,7 @@ def run_self_test(hook: Any | None = None) -> None:
             raise AssertionError(f"circuit breaker fired prematurely on 1st fix turn: {t2_ctx!r}")
         # Wakeup dedupe on same prompt must NOT increment consecutiveFixTurns.
         if m.handle_hook(
-            {**dyn_base, "invocationNum": 0, "initialNumSteps": 15, "lastUserInput": "ปรับปรุงความเร็วและ UI หน้าเว็บมือถือครับ"},
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 15, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
             plugin_data=plugin_data,
             now_ms=401_500,
         ) is not None:
@@ -682,9 +683,9 @@ def run_self_test(hook: Any | None = None) -> None:
         assert dyn_targets
         if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns") != 1:
             raise AssertionError("deduplicated wakeup mutated consecutiveFixTurns")
-        # Turn 3: Thai regression/debug + delivery signal -> 2nd consecutive fix turn triggers CIRCUIT BREAKER.
+        # Turn 3: Code-switched Japanese + universal regression/delivery tokens -> 2nd consecutive fix turn triggers CIRCUIT BREAKER.
         dyn_t3 = m.handle_hook(
-            {**dyn_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "คุณภาพแย่ลง บกพร่องครับ แก้แล้ว commit ขึ้น live เลย"},
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "まだ regression があります。直して commit & deploy してください"},
             plugin_data=plugin_data,
             now_ms=402_000,
         )
@@ -701,15 +702,16 @@ def run_self_test(hook: Any | None = None) -> None:
         )
         if len(all_four) > m.MAX_CONTEXT_CHARS or "CIRCUIT BREAKER" not in all_four:
             raise AssertionError(f"all-signals composed context invalid: len={len(all_four)}")
-        # Turn 4: neutral turn resets consecutiveFixTurns to 0 and emits exact STICKY_CONTEXT_COMPACT.
+        # Turn 4: Pure natural-language turn (Thai/Japanese/etc., no technical tokens) resets consecutiveFixTurns
+        # and still delivers the full language-agnostic STICKY_CONTEXT_COMPACT (including anti-thrash & real-browser UI rules).
         dyn_t4 = m.handle_hook(
             {**dyn_base, "invocationNum": 0, "initialNumSteps": 35, "lastUserInput": "สรุปให้เร็วๆ หน่อยครับ และ restart the dev server"},
             plugin_data=plugin_data,
             now_ms=403_000,
         )
         t4_ctx = (dyn_t4 or {}).get("additional_context", "")
-        if t4_ctx != m.STICKY_CONTEXT_COMPACT:
-            raise AssertionError(f"neutral turn false-triggered signal or circuit breaker: {t4_ctx!r}")
+        if t4_ctx != m.STICKY_CONTEXT_COMPACT or "in any language" not in t4_ctx or "after 2+ fix/perf turns" not in t4_ctx:
+            raise AssertionError(f"neutral turn did not return language-agnostic STICKY_CONTEXT_COMPACT: {t4_ctx!r}")
         if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns", 0) != 0:
             raise AssertionError("neutral turn did not reset consecutiveFixTurns")
 
