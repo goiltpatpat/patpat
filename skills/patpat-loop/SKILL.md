@@ -13,7 +13,7 @@ Before following this skill, apply the [skill state and mutation gate](reference
 
 [`/patpat`](../patpat/SKILL.md) and `/patpat-loop` are one entry (`$patpat` / `$patpat-loop`). For local Shape 0/1 edits, the inline rules below satisfy that gate without loading `operating-protocol.md` in full. [Operating protocol](references/operating-protocol.md) owns judgment, safety, git, and evidence.
 
-Explicit activation persists across turns (`current-turn-only` after restart without a receipt); opt out via `/patpat off` or `disable /patpat`. Non-engineering work uses [general task judgment](references/general-task-judgment.md) unless a repo boundary is affected.
+Explicit activation persists across turns (`current-turn-only` after restart without a receipt); opt out via `/patpat off` or natural language in any language (stop immediately and run `patpat_loop_state.py --clear` or note `/patpat off`). Non-engineering work uses [general task judgment](references/general-task-judgment.md) unless a repo boundary is affected.
 
 ## Start
 
