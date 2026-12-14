@@ -27,6 +27,10 @@ ROUTER_LIMITS: dict[str, tuple[int, int]] = {
     "patpat": (6000, 4),
     "patpat-loop": (14000, 10),
 }
+ROUTER_ENTRY_BYTE_LIMITS: dict[str, int] = {
+    "patpat": 2048,
+    "patpat-loop": 11500,
+}
 HEAVY_SPECIALIST_SKILLS = frozenset(
     {
         "patpat-formal-verify",
@@ -65,6 +69,11 @@ def tier_max_files(entry: str) -> int | None:
     if name in ROUTER_LIMITS:
         return ROUTER_LIMITS[name][1]
     return None
+
+
+def tier_max_entry_bytes(entry: str) -> int | None:
+    name = skill_name_from_entry(entry)
+    return ROUTER_ENTRY_BYTE_LIMITS.get(name)
 
 
 def linked_markdown(path: Path) -> list[Path]:
@@ -167,6 +176,11 @@ def check_budget(
                 violations.append(
                     f"over {tier} file budget: {r['entry']} {r['files']} > {max_files} files"
                 )
+            max_entry_bytes = tier_max_entry_bytes(r["entry"])
+            if max_entry_bytes is not None and r.get("entry_bytes", 0) > max_entry_bytes:
+                violations.append(
+                    f"over {tier} entry byte budget: {r['entry']} {r['entry_bytes']} > {max_entry_bytes} bytes"
+                )
     return violations
 
 
@@ -239,8 +253,20 @@ def self_test() -> int:
             "unlisted skill maps to leaf tier",
         )
         synthetic = [
-            {"entry": "skills/patpat/SKILL.md", "bytes": 0, "files": 4, "approx_tokens": ROUTER_LIMITS["patpat"][0]},
-            {"entry": "skills/patpat-loop/SKILL.md", "bytes": 0, "files": 10, "approx_tokens": ROUTER_LIMITS["patpat-loop"][0]},
+            {
+                "entry": "skills/patpat/SKILL.md",
+                "entry_bytes": ROUTER_ENTRY_BYTE_LIMITS["patpat"],
+                "bytes": 0,
+                "files": 4,
+                "approx_tokens": ROUTER_LIMITS["patpat"][0],
+            },
+            {
+                "entry": "skills/patpat-loop/SKILL.md",
+                "entry_bytes": ROUTER_ENTRY_BYTE_LIMITS["patpat-loop"],
+                "bytes": 0,
+                "files": 10,
+                "approx_tokens": ROUTER_LIMITS["patpat-loop"][0],
+            },
             {"entry": "skills/patpat-run/SKILL.md", "bytes": 0, "files": 15, "approx_tokens": ORCHESTRATOR_MAX_TOKENS},
             {"entry": "skills/patpat-ship/SKILL.md", "bytes": 0, "files": 11, "approx_tokens": HEAVY_SPECIALIST_MAX_TOKENS},
             {"entry": "skills/demo/SKILL.md", "bytes": 0, "files": 3, "approx_tokens": LEAF_MAX_TOKENS},
@@ -269,6 +295,20 @@ def self_test() -> int:
         check(
             len(router_file_violations) == 1 and "over router file budget:" in router_file_violations[0],
             "router skill exceeding file budget is flagged",
+        )
+        over_router_entry = [
+            {
+                "entry": "skills/patpat-loop/SKILL.md",
+                "entry_bytes": ROUTER_ENTRY_BYTE_LIMITS["patpat-loop"] + 1,
+                "bytes": 0,
+                "files": 1,
+                "approx_tokens": 1000,
+            }
+        ]
+        router_entry_violations = check_budget(over_router_entry, use_tiers=True)
+        check(
+            len(router_entry_violations) == 1 and "over router entry byte budget:" in router_entry_violations[0],
+            "router skill exceeding ROUTER_ENTRY_BYTE_LIMITS is flagged",
         )
     print("context_footprint self-test: ok")
     return 0

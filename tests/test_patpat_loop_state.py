@@ -54,6 +54,16 @@ def run_self_test(hook: Any | None = None) -> None:
         "/patpat 認証バグを修正して",
         "/patpat 修复超时问题",
         "$patpat 로그인 버그 수정",
+        # Multilingual/casual lead-ins and Thai task-verb false-disable guards
+        "ช่วย /patpat แก้บั๊กนี้หน่อย",
+        "รบกวน /patpat เช็คโค้ดนี้ที",
+        "ลองใช้ /patpat ออกแบบ API",
+        "Let's /patpat fix this",
+        "Go ahead and /patpat fix this",
+        "/patpat ปิดบั๊ก login นี้ที",
+        "/patpat ปิด PR นี้ที",
+        "/patpat ปิด issue #42",
+        "/patpat ปิดโหมด debug",
     )
     for prompt in affirmative:
         if m.classify_prompt(prompt) != "activate":
@@ -89,6 +99,9 @@ def run_self_test(hook: Any | None = None) -> None:
         # Quoted/explanatory mentions in non-English text stay inactive
         "อธิบายว่า /patpat ทำงานยังไง",
         "อย่าใช้ /patpat แก้ไฟล์นี้",
+        "ช่วยอธิบาย /patpat หน่อย",
+        "ไม่ต้องปิด /patpat นะ",
+        "อย่าปิด /patpat",
     )
     for prompt in inactive:
         if m.classify_prompt(prompt) != "inactive":
@@ -119,6 +132,17 @@ def run_self_test(hook: Any | None = None) -> None:
         "Hey, stop using /patpat-loop and just explain X",
         "Can you exit patpat?",
         "opt out of patpat for now",
+        # Thai explicit opt-out
+        "ปิด /patpat",
+        "ปิด patpat ก่อน",
+        "ปิด /patpat ด้วย",
+        "ปิด /patpat หน่อย",
+        "ปิด /patpat เลย",
+        "หยุดใช้ /patpat",
+        "เลิกใช้ patpat",
+        "/patpat ปิด",
+        "/patpat ปิดโหมด",
+        "/patpat หยุดใช้",
     )
     for prompt in disable_prompts:
         if m.classify_prompt(prompt) != "disable":
@@ -165,9 +189,20 @@ def run_self_test(hook: Any | None = None) -> None:
             "major-bumps a direct runtime dependency, SDK, or service provider",
             "cross-cutting work needs independent review before reporting",
             "A preview or staging deploy Patpat starts also needs",
+            "Mirror the user's language",
+        )
+        required_compact_context = (
+            "Patpat Loop is active this session",
+            "follow operating protocol",
+            "mirror the user's language",
+            "Proof before edit",
+            "commit/PR needs delivery intent",
+            'merge needs explicit "land"/"merge"',
         )
         if len(m.STICKY_CONTEXT) > 1200:
             raise AssertionError("sticky context exceeds the 1200-character hook context limit")
+        if len(m.STICKY_CONTEXT_COMPACT) > 500:
+            raise AssertionError("compact sticky context exceeds the 500-character hook context limit")
         hook_output = continued.get("hookSpecificOutput")
         if not isinstance(hook_output, dict) or hook_output.get("hookEventName") != "UserPromptSubmit":
             raise AssertionError("sticky mode did not populate host-facing hook output")
@@ -175,12 +210,13 @@ def run_self_test(hook: Any | None = None) -> None:
         if continued.get("additional_context") != sticky_text:
             raise AssertionError("host-facing and compatibility context diverged")
         if not isinstance(sticky_text, str) or any(
-            requirement not in sticky_text for requirement in required_sticky_context
+            requirement not in sticky_text for requirement in required_compact_context
         ):
-            raise AssertionError("sticky mode dropped an activation or delivery boundary")
+            raise AssertionError("compact sticky mode dropped a core boundary or language-mirroring cue")
 
-        # KV-cache prefix stability: repeated sticky renderings across turns and
-        # resume/compact events must emit byte-identical STICKY_CONTEXT with no dynamic state.
+        # KV-cache prefix stability: repeated UserPromptSubmit follow-up turns must emit
+        # byte-identical STICKY_CONTEXT_COMPACT, while SessionStart (resume|compact) must
+        # emit byte-identical full STICKY_CONTEXT with all required safety boundaries.
         continued_again = m.handle_hook(
             {**payload, "prompt": "run the next verification step"},
             plugin_data=plugin_data,
@@ -196,17 +232,38 @@ def run_self_test(hook: Any | None = None) -> None:
             plugin_data=plugin_data,
             now_ms=2_750,
         )
-        if not continued_again or not resumed:
-            raise AssertionError("sticky context failed to render on repeated turn or resume")
+        compacted = m.handle_hook(
+            {
+                "hook_event_name": "SessionStart",
+                "source": "compact",
+                "session_id": payload["session_id"],
+                "cwd": payload["cwd"],
+            },
+            plugin_data=plugin_data,
+            now_ms=2_850,
+        )
+        if not continued_again or not resumed or not compacted:
+            raise AssertionError("sticky context failed to render on repeated turn, resume, or compact")
         if json.dumps(continued, sort_keys=True).encode("utf-8") != json.dumps(
             continued_again, sort_keys=True
         ).encode("utf-8"):
             raise AssertionError("sticky hook JSON output drifted across turns (KV-cache regression)")
         ctx_bytes_1 = continued["hookSpecificOutput"]["additionalContext"].encode("utf-8")
         ctx_bytes_2 = continued_again["hookSpecificOutput"]["additionalContext"].encode("utf-8")
-        ctx_bytes_resume = resumed["hookSpecificOutput"]["additionalContext"].encode("utf-8")
-        if not (ctx_bytes_1 == ctx_bytes_2 == ctx_bytes_resume == m.STICKY_CONTEXT.encode("utf-8")):
-            raise AssertionError("STICKY_CONTEXT bytes are not identical across turns and resume")
+        if not (ctx_bytes_1 == ctx_bytes_2 == m.STICKY_CONTEXT_COMPACT.encode("utf-8")):
+            raise AssertionError("STICKY_CONTEXT_COMPACT bytes are not identical across UserPromptSubmit turns")
+        resume_text = resumed["hookSpecificOutput"]["additionalContext"]
+        compact_text_ss = compacted["hookSpecificOutput"]["additionalContext"]
+        if not isinstance(resume_text, str) or any(
+            requirement not in resume_text for requirement in required_sticky_context
+        ):
+            raise AssertionError("SessionStart full sticky context dropped a required safety boundary")
+        if not (
+            resume_text.encode("utf-8")
+            == compact_text_ss.encode("utf-8")
+            == m.STICKY_CONTEXT.encode("utf-8")
+        ):
+            raise AssertionError("STICKY_CONTEXT bytes are not identical across SessionStart resume/compact")
 
         setup = m.handle_hook(
             {**payload, "prompt": "use $patpat-setup on this host"},
