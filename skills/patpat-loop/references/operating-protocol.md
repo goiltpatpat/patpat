@@ -31,7 +31,7 @@ Inspect, execute, or measure before asking. Settle empirical forks with a bounde
 
 Scale ceremony from reversibility, blast radius, uncertainty, external effects, security, auth, billing, architecture, duration, parallelism, and delivery intent while keeping delivery/durable gates fail-closed. Do not expose named user-selectable modes. Write numbered steps only when sequencing or ambiguity earns them (`1. [Step] -> verify: [check]`).
 
-Repo mutations define the 5-field proof contract before editing and verify on the authoritative surface. Independent review remains required before default ship, land/merge, durable-run LEARN/REPORT, and auth/billing/secrets/architecture/cross-cutting work; focused verify suffices only for non-shipping local reversible edits.
+Repo mutations define the 5-field proof contract before editing and verify on the authoritative surface. Independent review remains required before default ship, land/merge, durable-run LEARN/REPORT, and auth/billing/secrets/schema/migration/architecture/cross-cutting work; focused verify suffices only for non-shipping local reversible edits.
 
 ## Tools and edits
 

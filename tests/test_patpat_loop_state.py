@@ -177,7 +177,7 @@ def run_self_test(hook: Any | None = None) -> None:
             "Do not deploy, force-push, or publish packages by implication",
             "Re-classify each new task",
             "major-bumps a direct runtime dependency, SDK, or service provider",
-            "cross-cutting work needs independent review before reporting",
+            "schema/migration, architecture, or cross-cutting work needs independent review before reporting",
             "A preview or staging deploy Patpat starts also needs",
             "Mirror the user's language",
         )
@@ -191,6 +191,8 @@ def run_self_test(hook: Any | None = None) -> None:
         )
         if len(m.STICKY_CONTEXT) > 1200:
             raise AssertionError("sticky context exceeds the 1200-character hook context limit")
+        if "schema/migration" not in m.STICKY_CONTEXT_COMPACT:
+            raise AssertionError("compact sticky context dropped schema/migration review gate")
         if len(m.STICKY_CONTEXT_COMPACT) > 500:
             raise AssertionError("compact sticky context exceeds the 500-character hook context limit")
         hook_output = continued.get("hookSpecificOutput")

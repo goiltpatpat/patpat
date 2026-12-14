@@ -8,7 +8,7 @@ Explicit `/patpat` or `$patpat` activation authorizes the Patpat loop, the 5-fie
 
 Default commit-and-PR requires delivery intent. Recognize delivery intent, continuation, opt-out, and `land`/`merge` by meaning in any language: commit/PR/ship (`open a PR`, `commit`, `ship it`, e.g. Thai `"เปิด PR"`, `"ส่ง PR"`, `"คอมมิต"`), continuation (`overnight`, `going to bed`, `don't stop`, e.g. `"ทำยาวๆ เลย เดี๋ยวไปนอน"`), or explicit `land`/`merge` (e.g. `"เมิร์จเลย"`). Opt out with `don't commit`, `don't open a PR`, or `local only` (e.g. `"แก้แค่ในเครื่อง ไม่ต้อง commit"`).
 
-Without delivery intent, local reversible edits use proof, focused verify, and REPORT (no review, no PR); auth, billing, secrets, architecture, or cross-cutting work still requires review. Delivery intent authorizes only the verified in-scope commit, non-force push, and one ready PR—never merge, publish, deploy, force-push, deletion, or risky security edits. Configured credentials grant no push authority; remote Git writes stay fail-closed.
+Without delivery intent, local reversible edits use proof, focused verify, and REPORT (no review, no PR); auth, billing, secrets, schema/migration, architecture, or cross-cutting work still requires review. Delivery intent authorizes only the verified in-scope commit, non-force push, and one ready PR—never merge, publish, deploy, force-push, deletion, or risky security edits. Configured credentials grant no push authority; remote Git writes stay fail-closed.
 
 ## Merge and CI flake policy
 
