@@ -30,7 +30,7 @@ Inspect version-control state, unrelated dirty files, and secrets before any git
 
 Pause for production deploy, package publish, force-push, secret rotation, and risky auth, billing, or permission changes. Explain blast radius, rollback, and verification before continuing.
 
-Lead every PR description and delivery summary with a **Merge-Danger Callout** (`Door: one-way | two-way`, `Blast Radius`), **Cleanup** (`none | cleaned up | deferred` + deletion trigger), and a one-line **Residual Uncertainty** note; keep PR bodies <= 40 lines (`## Why`, fail-to-pass proof, links for long logs). Log recurring friction (stale docs, flaky tests) as a one-line post-ship note for `patpat-learn` without derailing the PR.
+Lead every PR description and delivery summary with a **Merge-Danger Callout** (`Door: one-way | two-way`, `Blast Radius`), **Cleanup** (`none | cleaned up | deferred` + deletion trigger), and a one-line **Residual Uncertainty** note; keep PR bodies <= 40 lines (`## Why`, fail-to-pass proof, links for long logs, plus a short `Reading Order` cue for `>= 4` changed files) and lint them before publish via [`scripts/check_pr_body.py`](scripts/check_pr_body.py) (or `verify_delivery.py --pr-body`). Log recurring friction (stale docs, flaky tests) as a one-line post-ship note for `patpat-learn` without derailing the PR.
 
 ## Proof closure
 
