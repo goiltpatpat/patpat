@@ -76,9 +76,10 @@ STICKY_CONTEXT = (
 )
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language; "
-    "reuse loaded files, load unread specialists). Proof before edit; verify on authoritative surface (real browser for UI); "
-    "after 2+ fix/perf turns, diff recent commits & falsify premise; design-gate deps/auth/schema/contracts/CI; "
-    'review schema/migration & cross-cutting work; no implicit deploy; commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
+    "load unread specialists). Ground lay terms in repo symbols, domain terms & criteria; "
+    "Proof before edit; verify on real surface (browser for UI); after 2+ fix/perf turns, diff commits & falsify/reset; "
+    "design-gate deps/auth/schema/contracts/CI; review schema/migration & cross-cutting; no implicit deploy; "
+    'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
 )
 MAX_CONTEXT_CHARS = 1200
 CIRCUIT_BREAKER_THRESHOLD = 2

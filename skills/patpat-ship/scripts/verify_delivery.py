@@ -12,6 +12,12 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from check_pr_body import check_pr_body_file
+
 DELIVERY_RECEIPT_RELATIVE = ".patpat/delivery-receipt.json"
 MAX_RECEIPT_BYTES = 128 * 1024
 SHA_PATTERN = re.compile(r"^[0-9a-f]{40,64}$")
@@ -70,7 +76,13 @@ def _verify_git_head_binding(root: Path, data: dict[str, Any]) -> None:
         )
 
 
-def verify_delivery(receipt_path: Path, root: Path | None = None) -> dict[str, Any]:
+def verify_delivery(
+    receipt_path: Path,
+    root: Path | None = None,
+    *,
+    pr_body_path: Path | None = None,
+    changed_files: int = 0,
+) -> dict[str, Any]:
     if not receipt_path.is_file():
         raise DeliveryVerificationError(f"missing delivery receipt: {receipt_path}")
     raw = receipt_path.read_bytes()
@@ -83,6 +95,10 @@ def verify_delivery(receipt_path: Path, root: Path | None = None) -> dict[str, A
     verified_data = verify_delivery_data(data, receipt_path)
     if root is not None:
         _verify_git_head_binding(root, verified_data)
+    if pr_body_path is not None:
+        body_result = check_pr_body_file(pr_body_path, changed_files=changed_files)
+        if not body_result["ok"]:
+            raise DeliveryVerificationError("PR body craft check failed: " + "; ".join(body_result["errors"]))
     return verified_data
 
 
@@ -172,6 +188,24 @@ def self_test() -> int:
         else:
             raise AssertionError("delivery verification did not fail closed on non-git root")
 
+        # 7. Optional PR body verification rejects invalid body and accepts valid body
+        bad_body = root / "bad_pr.md"
+        bad_body.write_text("## Why\nJust a quick fix.\n", encoding="utf-8")
+        try:
+            verify_delivery(valid, pr_body_path=bad_body)
+        except DeliveryVerificationError:
+            pass
+        else:
+            raise AssertionError("invalid PR body was accepted by verify_delivery")
+
+        good_body = root / "good_pr.md"
+        good_body.write_text(
+            "Door: two-way\nBlast Radius: local script\nCleanup: none\n"
+            "Residual Uncertainty: Low\n## Why\nFix.\nVerified: `pytest` passed.\n",
+            encoding="utf-8",
+        )
+        verify_delivery(valid, pr_body_path=good_body)
+
     print("Delivery verifier self-test passed.")
     return 0
 
@@ -180,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("."), help="workspace root (default: current directory)")
     parser.add_argument("--receipt", type=Path, help="direct path to delivery receipt JSON")
+    parser.add_argument("--pr-body", type=Path, help="optional path to PR body Markdown to lint with check_pr_body.py")
+    parser.add_argument("--changed-files", type=int, default=0, help="changed file count for PR reading-order check")
     parser.add_argument("--self-test", action="store_true", help="run self-test")
     args = parser.parse_args(argv)
 
@@ -189,7 +225,12 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve()
     receipt_path = args.receipt or (root / DELIVERY_RECEIPT_RELATIVE)
     try:
-        data = verify_delivery(receipt_path, root=root)
+        data = verify_delivery(
+            receipt_path,
+            root=root,
+            pr_body_path=args.pr_body,
+            changed_files=args.changed_files,
+        )
         print(f"Delivery PR ready: PR #{data.get('pr_number') or data.get('pull_request')} ({data['status']}) at {data.get('pr_url') or data.get('url')}")
         return 0
     except (DeliveryVerificationError, OSError) as error:
