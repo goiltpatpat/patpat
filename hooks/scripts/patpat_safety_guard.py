@@ -10,6 +10,10 @@ import json
 import posixpath
 import re
 import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("Patpat hook error: python3 or python 3.11+ is required on PATH.\n")
+    raise SystemExit(127)
 from pathlib import Path
 from typing import Any
 

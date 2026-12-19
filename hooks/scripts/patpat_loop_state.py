@@ -9,7 +9,12 @@ import os
 import re
 import secrets
 import stat
+import subprocess
 import sys
+
+if sys.version_info < (3, 11):
+    sys.stderr.write("Patpat hook error: python3 or python 3.11+ is required on PATH.\n")
+    raise SystemExit(127)
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -49,9 +54,9 @@ USE_ACTIVATION = re.compile(
 DISABLE = re.compile(
     rf"^\s*{_POLITE_PREFIX}"
     r"(?:"
-    rf"{_PATPAT_TOKEN}\s+(?:off|stop|disable|deactivate|exit)(?=$|[\s.,!?;:])"
+    rf"{_PATPAT_TOKEN}\s+(?:off|stop|disab?le|disble|disbale|diable|deactivate|exit)(?=$|[\s.,!?;:])"
     r"|"
-    r"(?:(?:disable|deactivate|exit)\s+|"
+    r"(?:(?:disab?le|disble|disbale|diable|deactivate|exit)\s+|"
     r"leave\s+(?!(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?\s+(?:active|on|enabled|alone|running|in\s+place)\b)|"
     r"stop(?:\s+using)?\s+|"
     r"(?:turn|switch)\s+off\s+|"
@@ -527,6 +532,7 @@ def state_value(
     last_prompt_hash: str | None = None,
     last_initial_num_steps: int | None = None,
     consecutive_fix_turns: int | None = None,
+    last_dirty_signature: str | None = None,
 ) -> dict[str, Any]:
     timestamp = now_iso(now_ms)
     value: dict[str, Any] = {
@@ -544,6 +550,8 @@ def state_value(
         value["lastInitialNumSteps"] = last_initial_num_steps
     if consecutive_fix_turns is not None and consecutive_fix_turns > 0:
         value["consecutiveFixTurns"] = consecutive_fix_turns
+    if last_dirty_signature is not None:
+        value["lastDirtySignature"] = last_dirty_signature
     return value
 
 
@@ -583,7 +591,7 @@ def state_pair_is_valid(
     ttl_ms: int,
 ) -> bool:
     state_keys = {"schema", "active", "createdAt", "updatedAt", "projectFingerprint", "sessionBinding", "activationId"}
-    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps", "consecutiveFixTurns"}
+    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps", "consecutiveFixTurns", "lastDirtySignature"}
     receipt_keys = {"schema", "event", "lastHookAt", "projectFingerprint", "sessionBinding", "activationId"}
     state_key_set = set(state)
     if (
@@ -595,6 +603,10 @@ def state_pair_is_valid(
     if "lastPromptHash" in state:
         prompt_hash = state.get("lastPromptHash")
         if not isinstance(prompt_hash, str) or not ACTIVATION_ID.fullmatch(prompt_hash):
+            return False
+    if "lastDirtySignature" in state:
+        dirty_sig = state.get("lastDirtySignature")
+        if not isinstance(dirty_sig, str) or not ACTIVATION_ID.fullmatch(dirty_sig):
             return False
     if "lastInitialNumSteps" in state:
         init_steps = state.get("lastInitialNumSteps")
@@ -710,6 +722,7 @@ def _refresh_state(
     last_prompt_hash: str | None = None,
     last_initial_num_steps: int | None = None,
     consecutive_fix_turns: int | None = None,
+    last_dirty_signature: str | None = None,
 ) -> None:
     persist(
         targets,
@@ -722,6 +735,7 @@ def _refresh_state(
             last_prompt_hash=last_prompt_hash,
             last_initial_num_steps=last_initial_num_steps,
             consecutive_fix_turns=consecutive_fix_turns,
+            last_dirty_signature=last_dirty_signature,
         ),
         receipt_value(fingerprint, binding, activation_id, event, effective_ms),
     )
@@ -734,8 +748,53 @@ def _current_fix_turns(current: dict[str, Any] | None) -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
-def _next_fix_turns(current: dict[str, Any] | None, signals: tuple[str, ...]) -> int:
+def _workspace_dirty_signature(cwd: object) -> str | None:
+    """Return a content-sensitive hash of uncommitted git dirty-tree state, or None when clean/non-git."""
+    if not isinstance(cwd, str) or not cwd:
+        return None
+    root = Path(cwd)
+    if not (root / ".git").exists():
+        return None
+    try:
+        status_proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=0.3,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    if status_proc.returncode != 0:
+        return None
+    porcelain = status_proc.stdout.strip()
+    if not porcelain:
+        return None
+    try:
+        diff_proc = subprocess.run(
+            ["git", "diff", "HEAD"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=0.3,
+        )
+        diff_text = diff_proc.stdout if diff_proc.returncode == 0 else ""
+    except (subprocess.SubprocessError, OSError):
+        diff_text = ""
+    return hash_value(f"{porcelain}\n--\n{diff_text}")
+
+
+def _next_fix_turns(
+    current: dict[str, Any] | None,
+    signals: tuple[str, ...],
+    dirty_sig: str | None = None,
+) -> int:
     if "debug" in signals or "perf" in signals:
+        return _current_fix_turns(current) + 1
+    prev_sig = current.get("lastDirtySignature") if current else None
+    if dirty_sig is not None and isinstance(prev_sig, str) and dirty_sig != prev_sig:
         return _current_fix_turns(current) + 1
     return 0
 
@@ -845,6 +904,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     )
                 return None
         init_fix_turns = 1 if ("debug" in turn_signals or "perf" in turn_signals) else 0
+        dirty_sig = _workspace_dirty_signature(cwd)
         _refresh_state(
             targets,
             fingerprint,
@@ -856,6 +916,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             last_prompt_hash=prompt_hash,
             last_initial_num_steps=init_steps,
             consecutive_fix_turns=init_fix_turns,
+            last_dirty_signature=dirty_sig,
         )
         return context_output(
             event,
@@ -885,7 +946,12 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     consecutive_fix_turns=_current_fix_turns(current),
                 )
             return None
-        next_fix_turns = _current_fix_turns(current) if same_prompt else _next_fix_turns(current, turn_signals)
+        dirty_sig = _workspace_dirty_signature(cwd)
+        next_fix_turns = (
+            _current_fix_turns(current)
+            if same_prompt
+            else _next_fix_turns(current, turn_signals, dirty_sig)
+        )
         _refresh_state(
             targets,
             fingerprint,
@@ -897,11 +963,13 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             last_prompt_hash=prompt_hash,
             last_initial_num_steps=init_steps,
             consecutive_fix_turns=next_fix_turns,
+            last_dirty_signature=dirty_sig,
         )
         if compacted:
             return context_output(event, STICKY_CONTEXT)
         return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
-    next_fix_turns = _next_fix_turns(current, turn_signals)
+    dirty_sig = _workspace_dirty_signature(cwd)
+    next_fix_turns = _next_fix_turns(current, turn_signals, dirty_sig)
     _refresh_state(
         targets,
         fingerprint,
@@ -911,6 +979,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         persisted_event,
         str(current.get("createdAt")),
         consecutive_fix_turns=next_fix_turns,
+        last_dirty_signature=dirty_sig,
     )
     return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
 

@@ -935,6 +935,43 @@ def run_self_test(hook: Any | None = None) -> None:
         )
         if cli_agy_after.returncode != 0 or cli_agy_after.stdout.strip() != "{}":
             raise AssertionError(f"Antigravity PreInvocation emitted context after CLI --clear: rc={cli_agy_after.returncode} out={cli_agy_after.stdout!r}")
+
+        # Typo-tolerant disable (/patpat disble, /patpat disbale) must disable instead of activating
+        for typo_prompt in ("/patpat disble", "/patpat disbale", "disble patpat"):
+            if m.classify_prompt(typo_prompt) != "disable":
+                raise AssertionError(f"typo disable prompt not classified as disable: {typo_prompt!r}")
+
+        # Language-agnostic dirty-tree churn triggers circuit breaker on pure Thai prompts
+        churn_repo = Path(plugin_data).parent / "churn-repo"
+        churn_repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=churn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.invalid"], cwd=churn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=churn_repo, check=True, capture_output=True)
+        (churn_repo / "app.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "app.py"], cwd=churn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=churn_repo, check=True, capture_output=True)
+        (churn_repo / "app.py").write_text("x = 2\n", encoding="utf-8")
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "thai-churn", "cwd": str(churn_repo), "prompt": "/patpat แก้ไฟล์นี้"},
+            plugin_data=plugin_data,
+            now_ms=500_000,
+        )
+        (churn_repo / "app.py").write_text("x = 3\n", encoding="utf-8")
+        churn_t1 = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "thai-churn", "cwd": str(churn_repo), "prompt": "ยังไม่ได้ ลองแก้ต่อเลย"},
+            plugin_data=plugin_data,
+            now_ms=501_000,
+        )
+        (churn_repo / "app.py").write_text("x = 4\n", encoding="utf-8")
+        churn_t2 = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "thai-churn", "cwd": str(churn_repo), "prompt": "ยังพังอยู่เลย ช้ามาก ช่วยดูอีกรอบ"},
+            plugin_data=plugin_data,
+            now_ms=502_000,
+        )
+        if not churn_t1 or "CIRCUIT BREAKER" in str(churn_t1.get("additional_context", "")):
+            raise AssertionError(f"circuit breaker fired too early on churn turn 1: {churn_t1!r}")
+        if not churn_t2 or "CIRCUIT BREAKER" not in str(churn_t2.get("additional_context", "")):
+            raise AssertionError(f"language-agnostic dirty-tree churn did not trigger circuit breaker: {churn_t2!r}")
     print("Patpat loop sticky-hook self-test passed.")
 
 
