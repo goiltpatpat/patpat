@@ -42,6 +42,7 @@ SENSITIVE_PATH_RE = re.compile(
     r"(?:^|/)(?:[^/]*(?:auth|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
     re.IGNORECASE,
 )
+MAX_RECEIPT_BYTES = 128 * 1024
 
 
 def _run_git(root: Path, args: list[str], timeout: float = 5.0) -> tuple[int, str, str]:
@@ -107,6 +108,9 @@ def _load_patpat_receipts(git_dir: Path | None, head_sha: str | None) -> list[di
     for path in sorted(patpat_dir.glob("*.json")):
         entry: dict[str, Any] = {"file": path.name, "status": "unreadable"}
         try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RECEIPT_BYTES:
+                receipts.append(entry)
+                continue
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             receipts.append(entry)
@@ -130,7 +134,7 @@ def _load_patpat_receipts(git_dir: Path | None, head_sha: str | None) -> list[di
 
 
 def _hash_untracked_files(root: Path) -> str:
-    rc, out, _ = _run_git(root, ["ls-files", "--others", "--exclude-standard"])
+    rc, out, _ = _run_git(root, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"])
     if rc != 0 or not out.strip():
         return ""
     digests: list[str] = []
@@ -138,7 +142,8 @@ def _hash_untracked_files(root: Path) -> str:
         target = root / raw
         try:
             if target.is_file() and not target.is_symlink():
-                digest = hashlib.sha256(target.read_bytes()).hexdigest()
+                with target.open("rb") as fh:
+                    digest = hashlib.file_digest(fh, "sha256").hexdigest()
             elif target.is_symlink():
                 digest = f"symlink:{target.readlink()}"
             else:
@@ -151,31 +156,38 @@ def _hash_untracked_files(root: Path) -> str:
 
 def build_evidence_brief(root: Path, *, base_ref: str | None = None) -> dict[str, Any]:
     root = root.resolve()
+    if not root.is_dir():
+        raise ValueError(f"{root} does not exist or is not a directory")
+    git_dir = _resolve_git_dir(root)
+    if git_dir is None:
+        raise ValueError(f"{root} is not a Git repository")
+    if base_ref is not None and (not base_ref or base_ref.startswith("-") or "\0" in base_ref):
+        raise ValueError(f"invalid base_ref: {base_ref!r}")
     rc_head, head_out, _ = _run_git(root, ["rev-parse", "HEAD"])
     head_sha = head_out.strip() if rc_head == 0 and head_out.strip() else None
     rc_branch, branch_out, _ = _run_git(root, ["branch", "--show-current"])
     branch = branch_out.strip() if rc_branch == 0 and branch_out.strip() else "(detached)"
 
-    rc_status, porcelain, _ = _run_git(root, ["status", "--porcelain", "-uall"])
+    rc_status, porcelain, _ = _run_git(root, ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"])
     dirty_files = _parse_porcelain_files(porcelain) if rc_status == 0 else []
 
     if base_ref is not None:
-        rc_diff, diff_text, diff_err = _run_git(root, ["diff", base_ref])
+        rc_diff, diff_text, diff_err = _run_git(root, ["diff", base_ref, "--"])
         if rc_diff != 0:
             raise ValueError(f"git diff {base_ref!r} failed: {diff_err.strip() or f'exit {rc_diff}'}")
     else:
-        rc_diff, diff_text, _ = _run_git(root, ["diff", "HEAD"])
+        rc_diff, diff_text, _ = _run_git(root, ["diff", "HEAD", "--"])
         if rc_diff != 0:
-            rc_diff, diff_text, _ = _run_git(root, ["diff"])
+            rc_diff, diff_text, _ = _run_git(root, ["diff", "--"])
     added, removed = _count_diff_lines(diff_text) if rc_diff == 0 else (0, 0)
 
-    stat_args = ["diff", "--stat", base_ref] if base_ref else ["diff", "--stat", "HEAD"]
+    stat_args = ["diff", "--stat", base_ref, "--"] if base_ref else ["diff", "--stat", "HEAD", "--"]
     rc_stat, stat_out, _ = _run_git(root, stat_args)
     diff_stat = stat_out.strip() if rc_stat == 0 else ""
 
     base_files: list[str] = []
     if base_ref:
-        rc_names, names_out, _ = _run_git(root, ["diff", "--name-only", base_ref])
+        rc_names, names_out, _ = _run_git(root, ["-c", "core.quotepath=false", "diff", "--name-only", base_ref, "--"])
         if rc_names == 0:
             base_files = sorted(
                 dict.fromkeys(line.strip().replace("\\", "/") for line in names_out.splitlines() if line.strip())
@@ -198,7 +210,6 @@ def build_evidence_brief(root: Path, *, base_ref: str | None = None) -> dict[str
     snapshot_material = f"{head_sha or 'NO_HEAD'}\n{porcelain}\n{diff_text}\n{untracked_digests}"
     snapshot_hash = hashlib.sha256(snapshot_material.encode("utf-8")).hexdigest()[:16]
 
-    git_dir = _resolve_git_dir(root)
     receipts = _load_patpat_receipts(git_dir, head_sha)
 
     return {
@@ -317,12 +328,22 @@ def run_self_test() -> None:
         dirty_after = build_evidence_brief(repo)
         assert dirty_after["snapshot_hash"] != dirty["snapshot_hash"]
 
-        # Invalid --base ref MUST fail closed instead of falling back to unstaged diff
-        try:
-            build_evidence_brief(repo, base_ref="refs/heads/nonexistent-ref-check")
-            raise AssertionError("expected invalid base_ref to raise ValueError")
-        except ValueError:
-            pass
+        # Invalid --base ref or git option-injection ref MUST fail closed without writing files
+        for bad_ref in ("refs/heads/nonexistent-ref-check", f"--output={repo / 'injected.txt'}"):
+            try:
+                build_evidence_brief(repo, base_ref=bad_ref)
+                raise AssertionError(f"expected invalid base_ref {bad_ref!r} to raise ValueError")
+            except ValueError:
+                pass
+        assert not (repo / "injected.txt").exists()
+
+        # Non-Git directory MUST fail closed
+        with tempfile.TemporaryDirectory(prefix="patpat-non-git-") as non_git:
+            try:
+                build_evidence_brief(Path(non_git))
+                raise AssertionError("expected non-Git root to raise ValueError")
+            except ValueError:
+                pass
 
         md = render_markdown(dirty)
         assert "# Deterministic Evidence Brief" in md
