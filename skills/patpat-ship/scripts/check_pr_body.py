@@ -25,19 +25,22 @@ CO_AUTHOR = re.compile(r"(?im)^\s*co-authored-by:\s*(?P<name>[^<\n]*?)\s*(?:<(?P
 GENERATED = re.compile(r"(?im)^[>*_~\t -]*(?:🤖[ \t]*)?generated (?:with|by)\b(?P<rest>.*)$")
 
 DOOR_PATTERN = re.compile(r"(?i)\bdoor(?:\*{1,2}|`|_)?\s*:\s*(?:\*{1,2}|`|_)?\s*(one-way|two-way)\b")
-BLAST_RADIUS_PATTERN = re.compile(r"(?i)\bblast\s+radius(?:\*{1,2}|`|_)?\s*:[ \t]*(?:\*{1,2}|`|_)?[ \t]*\S")
+BLAST_RADIUS_PATTERN = re.compile(
+    r"(?i)\bblast\s+radius(?:\*{1,2}|`|_)?\s*:[ \t]*(?:(?:\*{1,2}|`|_)[ \t]*){0,2}[^\s*_`]"
+)
 CLEANUP_PATTERN = re.compile(
     r"(?i)\bcleanup(?:\*{1,2}|`|_)?\s*:\s*(?:\*{1,2}|`|_)?\s*(none|cleaned\s+up|deferred)\b"
 )
 RESIDUAL_UNCERTAINTY_PATTERN = re.compile(
-    r"(?i)\bresidual\s+uncertainty(?:\*{1,2}|`|_)?\s*:[ \t]*(?:\*{1,2}|`|_)?[ \t]*\S"
+    r"(?i)\bresidual\s+uncertainty(?:\*{1,2}|`|_)?\s*:[ \t]*(?:(?:\*{1,2}|`|_)[ \t]*){0,2}[^\s*_`]"
 )
 WHY_HEADING_PATTERN = re.compile(r"(?im)^#{1,3}\s+why\b")
+NEGATED_PROOF_PATTERN = re.compile(
+    r"(?i)\b(?:not\s+(?:yet\s+)?(?:verified|tested|run|passed)|unverified|todo\s*:\s*(?:verify|test|proof))\b"
+)
 PROOF_PATTERN = re.compile(
-    r"(?i)(?:^#{1,3}\s+(?:proof|verification)\b|"
-    r"\b(?:verified|proof|fail-to-pass|f2p|self-test|pytest|unittest|vitest|jest|rspec|"
-    r"(?:npm|pnpm|yarn|bun|go|cargo|make)\s+test|exit\s+0|passed)\b)",
-    re.MULTILINE,
+    r"(?i)\b(?:verified|fail-to-pass|f2p|self-test|pytest|unittest|vitest|jest|rspec|"
+    r"(?:npm|pnpm|yarn|bun|go|cargo|make)\s+test|exit\s+0|passed)\b"
 )
 READING_ORDER_PATTERN = re.compile(r"(?i)\b(?:reading|review)\s+order\b")
 
@@ -104,7 +107,10 @@ def check_pr_body(
         errors.append("missing one-line 'Residual Uncertainty:' note")
     if not WHY_HEADING_PATTERN.search(normalized):
         errors.append("missing '## Why' section")
-    if not PROOF_PATTERN.search(normalized):
+    affirmative_proof_text = "\n".join(
+        line for line in lines if not NEGATED_PROOF_PATTERN.search(line)
+    )
+    if not PROOF_PATTERN.search(affirmative_proof_text):
         errors.append("missing concrete verification or fail-to-pass proof evidence")
 
     if changed_files >= MULTI_FILE_READING_ORDER_THRESHOLD and not READING_ORDER_PATTERN.search(normalized):

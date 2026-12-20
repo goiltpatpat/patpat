@@ -75,10 +75,10 @@ class CheckPrBodyTests(unittest.TestCase):
 
     def test_bold_labels_and_nonempty_values(self) -> None:
         bold_pr = """\
-- **Door**: one-way
-- **Blast Radius**: `skills/patpat-ship/`
-- **Cleanup**: cleaned up
-- **Residual Uncertainty**: Low.
+- **Door:** one-way
+- **Blast Radius:** `skills/patpat-ship/`
+- **Cleanup:** cleaned up
+- **Residual Uncertainty:** **Low**.
 
 ## Why
 Harden delivery checks.
@@ -90,9 +90,9 @@ Verified: `pytest` passed.
 
         blank_stub = """\
 - **Door**: two-way
-- **Blast Radius**:
+- **Blast Radius:**
 - **Cleanup**: none
-- **Residual Uncertainty**:
+- **Residual Uncertainty:**
 ## Why
 Stub.
 Verified: passed.
@@ -102,6 +102,23 @@ Verified: passed.
         joined = "\n".join(stub_res["errors"])
         self.assertIn("Blast Radius", joined)
         self.assertIn("Residual Uncertainty", joined)
+
+    def test_negated_proof_does_not_pass(self) -> None:
+        negated = """\
+- Door: two-way
+- Blast Radius: `skills/patpat-ship/`
+- Cleanup: none
+- Residual Uncertainty: High.
+
+## Why
+Work in progress.
+
+## Proof
+Not verified yet.
+"""
+        res = check_pr_body.check_pr_body(negated)
+        self.assertFalse(res["ok"])
+        self.assertTrue(any("proof" in e.lower() for e in res["errors"]), res["errors"])
 
     def test_backticks_alone_do_not_satisfy_proof(self) -> None:
         no_proof = """\

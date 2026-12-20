@@ -202,10 +202,61 @@ def handler_has_raise(handler: ast.ExceptHandler) -> bool:
     return False
 
 
+CLI_ENTRYPOINT_NAMES = frozenset({"main", "_main", "cli", "run_cli"})
+
+
+def _handler_exits_or_logs_stderr(handler: ast.ExceptHandler) -> bool:
+    """Return True if handler explicitly exits non-zero or writes an error to stderr."""
+    for stmt in ast.walk(handler):
+        if isinstance(stmt, ast.Call):
+            cname = get_call_name(stmt.func)
+            if cname == "sys.stderr.write":
+                return True
+            if cname in ("sys.exit", "exit", "os._exit"):
+                if not stmt.args:
+                    continue
+                first = stmt.args[0]
+                if isinstance(first, ast.Constant) and first.value in (0, None, False):
+                    continue
+                return True
+            if cname == "print":
+                for kw in stmt.keywords:
+                    if kw.arg == "file" and get_call_name(kw.value) == "sys.stderr":
+                        return True
+        if isinstance(stmt, ast.Return) and isinstance(stmt.value, ast.Constant):
+            if isinstance(stmt.value.value, int) and not isinstance(stmt.value.value, bool) and stmt.value.value != 0:
+                return True
+    return False
+
+
+def _is_cli_boundary_handler(handler: ast.ExceptHandler, enclosing_fn: str | None) -> bool:
+    """Exempt top-level CLI boundary `except Exception:` that logs to stderr or exits non-zero."""
+    if handler.type is None:
+        return False  # bare `except:` is never exempt
+    if enclosing_fn not in CLI_ENTRYPOINT_NAMES and enclosing_fn != "__main__":
+        return False
+    return _handler_exits_or_logs_stderr(handler)
+
+
 def check_broad_exceptions(tree: ast.AST, file_path: str) -> list[Violation]:
     """Rule 19: detect silent broad exception swallowing (try/except and contextlib.suppress)."""
     violations: list[Violation] = []
-    for node in ast.walk(tree):
+
+    def _visit(node: ast.AST, enclosing_fn: str | None) -> None:
+        next_fn = enclosing_fn
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            next_fn = node.name
+        elif isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            left = node.test.left
+            if (
+                isinstance(left, ast.Name)
+                and left.id == "__name__"
+                and len(node.test.comparators) == 1
+                and isinstance(node.test.comparators[0], ast.Constant)
+                and node.test.comparators[0].value == "__main__"
+            ):
+                next_fn = "__main__"
+
         handlers = []
         if isinstance(node, ast.Try):
             handlers = node.handlers
@@ -214,7 +265,7 @@ def check_broad_exceptions(tree: ast.AST, file_path: str) -> list[Violation]:
 
         for handler in handlers:
             is_broad, desc = is_broad_exception_type(handler.type)
-            if is_broad and not handler_has_raise(handler):
+            if is_broad and not handler_has_raise(handler) and not _is_cli_boundary_handler(handler, next_fn):
                 end_line = getattr(handler, "end_lineno", handler.lineno)
                 violations.append(
                     Violation(
@@ -248,6 +299,11 @@ def check_broad_exceptions(tree: ast.AST, file_path: str) -> list[Violation]:
                             )
                         )
                         break
+
+        for child in ast.iter_child_nodes(node):
+            _visit(child, next_fn)
+
+    _visit(tree, None)
     return violations
 
 
@@ -476,19 +532,19 @@ def is_trivial_forwarding_function(
 def count_function_references(
     trees: Sequence[ast.AST], func_name: str, def_node: ast.AST
 ) -> int:
-    """Count calls and references to func_name across the given ASTs outside def_node."""
+    """Count calls and non-call symbol references (callbacks, dispatch maps, exports) outside def_node."""
+    def_nodes = set(ast.walk(def_node))
     count = 0
     for tree in trees:
         for node in ast.walk(tree):
-            if node is def_node:
+            if node in def_nodes:
                 continue
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == func_name:
                 continue
-            if isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name) and node.func.id == func_name:
-                    count += 1
-                elif isinstance(node.func, ast.Attribute) and node.func.attr == func_name:
-                    count += 1
+            if isinstance(node, ast.Name) and node.id == func_name and isinstance(node.ctx, ast.Load):
+                count += 1
+            elif isinstance(node, ast.Attribute) and node.attr == func_name and isinstance(node.ctx, ast.Load):
+                count += 1
     return count
 
 
@@ -590,14 +646,23 @@ def _collect_python_token_ranges(
     return protected_ranges, comment_tokens, last_tokenized_line
 
 
+_JS_REGEX_PREFIX_CHARS = frozenset("=([{:;,!&|?~^+-*%<>\n")
+
+
+def _can_start_js_regex(last_sig: str) -> bool:
+    return not last_sig or last_sig in _JS_REGEX_PREFIX_CHARS
+
+
 def extract_js_line_comments(source_text: str) -> list[tuple[int, int, str]]:
-    """Extract // line comments as (1-based line, 1-based col, body) skipping strings and /* ... */."""
+    """Extract // line comments as (1-based line, 1-based col, body) skipping strings, regexes, and /* ... */."""
     comments: list[tuple[int, int, str]] = []
     n = len(source_text)
     i = 0
     line = 1
     col = 1
     state = "NORMAL"
+    in_regex_class = False
+    last_sig = ""
     url_scheme_re = re.compile(
         r"(?:^|[\s=\"'(\[,])(?:https?|ftp|file|wss?|ssh|git):$",
         re.IGNORECASE,
@@ -624,12 +689,35 @@ def extract_js_line_comments(source_text: str) -> list[tuple[int, int, str]]:
                 i += 2
                 col += 2
                 continue
+            if ch == "/" and nxt not in ("/", "*", "\n", "") and _can_start_js_regex(last_sig):
+                state = "REGEX"
+                in_regex_class = False
+                i += 1
+                col += 1
+                continue
             if ch == "'":
                 state = "SINGLE"
             elif ch == '"':
                 state = "DOUBLE"
             elif ch == "`":
                 state = "TEMPLATE"
+            elif not ch.isspace():
+                last_sig = ch
+        elif state == "REGEX":
+            if ch == "\\":
+                i += 2
+                col += 2
+                continue
+            if ch == "[":
+                in_regex_class = True
+            elif ch == "]":
+                in_regex_class = False
+            elif ch == "/" and not in_regex_class:
+                state = "NORMAL"
+                last_sig = "/"
+            elif ch == "\n":
+                state = "NORMAL"
+                last_sig = "\n"
         elif state == "BLOCK":
             if ch == "*" and nxt == "/":
                 state = "NORMAL"
@@ -739,11 +827,13 @@ def extract_js_block_comments(source_text: str) -> list[tuple[int, int, str]]:
 
 
 def _mask_js_non_code(source_text: str) -> str:
-    """Replace JS/TS comments and string literals with spaces while preserving newlines and columns."""
+    """Replace JS/TS comments, regexes, and string literals with spaces while preserving newlines and columns."""
     out: list[str] = []
     n = len(source_text)
     i = 0
     state = "NORMAL"
+    in_regex_class = False
+    last_sig = ""
 
     while i < n:
         ch = source_text[i]
@@ -759,6 +849,12 @@ def _mask_js_non_code(source_text: str) -> str:
                 out.append("  ")
                 i += 2
                 state = "BLOCK"
+                continue
+            if ch == "/" and nxt not in ("/", "*", "\n", "") and _can_start_js_regex(last_sig):
+                out.append(" ")
+                state = "REGEX"
+                in_regex_class = False
+                i += 1
                 continue
             if ch == "'":
                 out.append(" ")
@@ -776,6 +872,29 @@ def _mask_js_non_code(source_text: str) -> str:
                 i += 1
                 continue
             out.append(ch)
+            if not ch.isspace():
+                last_sig = ch
+        elif state == "REGEX":
+            if ch == "\\":
+                out.append("  " if i + 1 < n else " ")
+                i += 2
+                continue
+            if ch == "[":
+                in_regex_class = True
+                out.append(" ")
+            elif ch == "]":
+                in_regex_class = False
+                out.append(" ")
+            elif ch == "/" and not in_regex_class:
+                out.append(" ")
+                state = "NORMAL"
+                last_sig = "/"
+            elif ch == "\n":
+                out.append("\n")
+                state = "NORMAL"
+                last_sig = "\n"
+            else:
+                out.append(" ")
         elif state == "LINE":
             if ch == "\n":
                 out.append("\n")
@@ -1911,6 +2030,47 @@ def run_self_test() -> int:
     assert_test(
         len(check_diff_test_deletions(diff_del_replaced)) == 0,
         "replaced assertion in test diff not flagged",
+    )
+
+    # Precision regression 1: CLI main() exception boundary with stderr/exit not flagged
+    cli_boundary_src = (
+        "import sys\n"
+        "def main():\n"
+        "    try:\n"
+        "        run()\n"
+        "    except Exception as exc:\n"
+        "        print(exc, file=sys.stderr)\n"
+        "        return 1\n"
+    )
+    assert_test(
+        len(check_broad_exceptions(ast.parse(cli_boundary_src), "cli.py")) == 0,
+        "CLI main() stderr+exit exception boundary not flagged",
+    )
+
+    # Precision regression 2: callback/dispatch-dict references count toward wrapper callers
+    callback_src = (
+        "def _real(x):\n"
+        "    return x + 1\n"
+        "def wrap(x):\n"
+        "    return _real(x)\n"
+        "HANDLERS = {'a': wrap, 'b': wrap}\n"
+    )
+    assert_test(
+        len(check_passthrough_wrappers(ast.parse(callback_src), "cb.py")) == 0,
+        "callback dispatch-table references prevent single-caller-wrapper false positive",
+    )
+
+    # Precision regression 3: JS regex literal /\\/\\//g not misparsed as // comment
+    js_regex_src = "const re = /\\/\\//g; // Certainly! Here is the code\n"
+    js_comments = extract_js_line_comments(js_regex_src)
+    assert_test(
+        len(js_comments) == 1 and js_comments[0][2].startswith("Certainly!"),
+        "JS regex literal containing // does not swallow trailing line comment",
+    )
+    masked = _mask_js_non_code("const r = /\\/\\//g; const x = 1;\n")
+    assert_test(
+        "const x = 1;" in masked,
+        "JS regex literal containing // does not mask rest of line as comment",
     )
 
     print(f"unslop_ast_check self-test passed: {test_cases_run} test cases.")
