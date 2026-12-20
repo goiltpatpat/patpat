@@ -1041,6 +1041,162 @@ def run_self_test(hook: Any | None = None) -> None:
             raise AssertionError(f"4+ dirty files with 1-char filename & CSS did not emit both ui and review signals: {ws_both_ctx!r}")
         if len(ws_both_ctx) > m.MAX_CONTEXT_CHARS:
             raise AssertionError(f"combined sticky context exceeded MAX_CONTEXT_CHARS: {len(ws_both_ctx)}")
+
+        # UI craft wave (2+ UI files or 40+ changed lines) -> Signal[craft]; single small UI edit stays ui-only
+        if m.classify_workspace_signals(("src/Card.tsx", "src/Modal.tsx")) != ("ui", "craft"):
+            raise AssertionError("2 UI files should trigger ui + craft signals")
+        if m.classify_workspace_signals(("src/Card.tsx",), changed_lines=40) != ("ui", "craft"):
+            raise AssertionError("1 UI file with 40+ changed lines should trigger ui + craft signals")
+        # Recurring churn (3+ turns on same file or 3+ fix turns) -> Signal[learn]
+        if m.classify_workspace_signals(("src/a.py",), repeat_file_counts={"src/a.py": 3}) != ("learn",):
+            raise AssertionError("3+ dirty turns on same file should trigger learn signal")
+        if m.classify_workspace_signals((), consecutive_fix_turns=3) != ("learn",):
+            raise AssertionError("3+ consecutive fix turns should trigger learn signal")
+        # End-to-end intra-session churn across 3 distinct dirty-tree turns in pure Thai -> Signal[learn]
+        churn_learn_repo = Path(plugin_data).parent / "churn-learn-repo"
+        churn_learn_repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=churn_learn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.invalid"], cwd=churn_learn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=churn_learn_repo, check=True, capture_output=True)
+        (churn_learn_repo / "app.tsx").write_text("export const A = () => <div />;\n", encoding="utf-8")
+        (churn_learn_repo / "theme.css").write_text("body { margin: 0; }\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=churn_learn_repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=churn_learn_repo, check=True, capture_output=True)
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "churn-learn", "cwd": str(churn_learn_repo), "prompt": "/patpat เริ่มงาน"},
+            plugin_data=plugin_data,
+            now_ms=520_000,
+        )
+        # Turn 1: 2 UI files dirty -> Signal[ui] + Signal[craft], no Signal[learn] yet
+        (churn_learn_repo / "app.tsx").write_text("export const A = () => <main>1</main>;\n", encoding="utf-8")
+        (churn_learn_repo / "theme.css").write_text("body { margin: 4px; }\n", encoding="utf-8")
+        cl_t1 = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "churn-learn", "cwd": str(churn_learn_repo), "prompt": "ปรับหน้านี้ต่อ"},
+            plugin_data=plugin_data,
+            now_ms=521_000,
+        )
+        cl_t1_ctx = str((cl_t1 or {}).get("additional_context", ""))
+        if "Signal[ui]:" not in cl_t1_ctx or "Signal[craft]:" not in cl_t1_ctx or "Signal[learn]:" in cl_t1_ctx:
+            raise AssertionError(f"expected ui+craft without learn on turn 1: {cl_t1_ctx!r}")
+        if "MCP -> browser subagent -> headless Playwright" not in cl_t1_ctx:
+            raise AssertionError(f"Signal[ui] missing browser fallback ladder: {cl_t1_ctx!r}")
+        # Turn 2: edit app.tsx again (count=2)
+        (churn_learn_repo / "app.tsx").write_text("export const A = () => <main>2</main>;\n", encoding="utf-8")
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "churn-learn", "cwd": str(churn_learn_repo), "prompt": "แก้ต่ออีกนิด"},
+            plugin_data=plugin_data,
+            now_ms=522_000,
+        )
+        # Turn 3: edit app.tsx a third distinct time (count=3) -> Signal[learn] fires!
+        (churn_learn_repo / "app.tsx").write_text("export const A = () => <main>3</main>;\n", encoding="utf-8")
+        cl_t3 = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "churn-learn", "cwd": str(churn_learn_repo), "prompt": "ยังเพี้ยนอยู่แก้ใหม่"},
+            plugin_data=plugin_data,
+            now_ms=523_000,
+        )
+        cl_t3_ctx = str((cl_t3 or {}).get("additional_context", ""))
+        if "Signal[learn]:" not in cl_t3_ctx:
+            raise AssertionError(f"3rd dirty-tree edit on same file did not emit Signal[learn]: {cl_t3_ctx!r}")
+        if len(cl_t3_ctx) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"churn-learn context exceeded MAX_CONTEXT_CHARS: {len(cl_t3_ctx)}")
+        # Post-compaction STICKY_CONTEXT preserves silent elevation across domain/craft/eval terms
+        if "domain/craft/eval terms" not in m.STICKY_CONTEXT or "first-principles" not in m.STICKY_CONTEXT:
+            raise AssertionError("STICKY_CONTEXT must preserve silent prompt elevation after compaction")
+        # repeatFileCounts schema validation rejects malformed state
+        bad_state = m.state_value(
+            m.project_fingerprint(str(churn_learn_repo)),
+            m.session_key("bad-repeat"),
+            "a" * 64,
+            524_000,
+            None,
+            repeat_file_counts={"ok.py": 0},
+        )
+        bad_receipt = m.receipt_value(
+            m.project_fingerprint(str(churn_learn_repo)),
+            m.session_key("bad-repeat"),
+            "a" * 64,
+            "UserPromptSubmit",
+            524_000,
+        )
+        if m.state_pair_is_valid(
+            bad_state,
+            bad_receipt,
+            m.project_fingerprint(str(churn_learn_repo)),
+            m.session_key("bad-repeat"),
+            524_000,
+            m.DEFAULT_TTL_MS,
+        ):
+            raise AssertionError("state_pair_is_valid accepted non-positive repeatFileCounts entry")
+
+        # SessionEnd + SessionStart resume on untouched dirty tree MUST NOT double-count repeatFileCounts
+        m.handle_hook(
+            {"hook_event_name": "SessionEnd", "session_id": "churn-learn", "cwd": str(churn_learn_repo)},
+            plugin_data=plugin_data,
+            now_ms=525_000,
+        )
+        m.handle_hook(
+            {"hook_event_name": "SessionStart", "source": "resume", "session_id": "churn-learn", "cwd": str(churn_learn_repo)},
+            plugin_data=plugin_data,
+            now_ms=526_000,
+        )
+        resumed_state_before = m.read_active_state(plugin_data, "churn-learn", str(churn_learn_repo), 526_000, m.DEFAULT_TTL_MS)
+        before_count = (resumed_state_before or {}).get("repeatFileCounts", {}).get("app.tsx", 0)
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "churn-learn", "cwd": str(churn_learn_repo), "prompt": "เช็กสถานะ"},
+            plugin_data=plugin_data,
+            now_ms=527_000,
+        )
+        resumed_state_after = m.read_active_state(plugin_data, "churn-learn", str(churn_learn_repo), 527_000, m.DEFAULT_TTL_MS)
+        after_count = (resumed_state_after or {}).get("repeatFileCounts", {}).get("app.tsx", 0)
+        if after_count != before_count:
+            raise AssertionError(f"SessionStart resume double-counted untouched dirty tree: {before_count} -> {after_count}")
+
+        # PreInvocation same-prompt step wakeups MUST preserve repeatFileCounts & lastDirtySignature across turns
+        (churn_learn_repo / "app.tsx").write_text("export const A = () => <main>pi-0</main>;\n", encoding="utf-8")
+        m.handle_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "invocationNum": 0,
+                "initialNumSteps": 1,
+                "conversationId": "pi-churn",
+                "workspacePaths": [str(churn_learn_repo)],
+                "lastUserInput": "/patpat start",
+            },
+            plugin_data=plugin_data,
+            now_ms=530_000,
+        )
+        for idx in (1, 2, 3):
+            (churn_learn_repo / "app.tsx").write_text(f"export const A = () => <main>pi-{idx}</main>;\n", encoding="utf-8")
+            prompt_i = f"รอบที่ {idx}"
+            out_i = m.handle_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "invocationNum": 0,
+                    "initialNumSteps": idx * 10,
+                    "conversationId": "pi-churn",
+                    "workspacePaths": [str(churn_learn_repo)],
+                    "lastUserInput": prompt_i,
+                },
+                plugin_data=plugin_data,
+                now_ms=530_000 + idx * 2000,
+            )
+            # Interleaved same-prompt step wakeup (initialNumSteps increases)
+            m.handle_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "invocationNum": 0,
+                    "initialNumSteps": idx * 10 + 5,
+                    "conversationId": "pi-churn",
+                    "workspacePaths": [str(churn_learn_repo)],
+                    "lastUserInput": prompt_i,
+                },
+                plugin_data=plugin_data,
+                now_ms=530_000 + idx * 2000 + 500,
+            )
+            if idx == 3:
+                ctx_i = str((out_i or {}).get("additional_context", ""))
+                if "Signal[learn]:" not in ctx_i:
+                    raise AssertionError(f"PreInvocation wakeup wiped repeatFileCounts before turn 3: {ctx_i!r}")
     print("Patpat loop sticky-hook self-test passed.")
 
 

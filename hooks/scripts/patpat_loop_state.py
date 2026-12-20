@@ -66,23 +66,23 @@ DISABLE = re.compile(
     re.IGNORECASE,
 )
 STICKY_CONTEXT = (
-    "Patpat Loop is active this session. Use the Patpat Loop skill for this turn; follow the operating protocol. "
-    "Re-classify each new task; read any unread matched playbook instead of recalling it. "
-    "A task is design-gated when it adds, removes, swaps, or major-bumps a direct runtime dependency, SDK, or service provider, "
-    "or changes auth, permissions, secrets, billing, schema, public contracts, or CI/release/deploy: "
-    "resolve design through patpat-architect. "
+    "Patpat Loop is active. Use the Patpat Loop skill for this turn; follow the operating protocol. "
+    "Re-classify each new task; read unread playbooks. "
+    "Elevate lay asks to repo symbols, domain/craft/eval terms, first-principles leverage & criteria. "
+    "Design-gate (patpat-architect) if adding/removing/swapping/major-bumps a direct runtime dependency, SDK, or service provider, "
+    "or editing auth/permissions/secrets/billing/schema/contracts/CI/deploy. "
     "Auth, billing, secrets, schema/migration, architecture, or cross-cutting work needs independent review before reporting. "
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
-    "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and a stated rollback. "
-    "Compose specialists on trigger (perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect). "
-    "Mirror the user's language and register; keep internal Patpat labels silent."
+    "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and rollback. "
+    "Specialists: perf->patpat-perf, doc/diff slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect. "
+    "Mirror the user's language; keep internal labels silent."
 )
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language; "
-    "load unread specialists). Ground lay terms in repo symbols, domain terms & criteria; "
-    "Proof before edit; verify on real surface (browser for UI); after 2+ fix/perf turns, diff commits & falsify/reset; "
+    "load unread specialists). Elevate lay asks to repo symbols, domain/craft/eval terms, first-principles & criteria; "
+    "Proof before edit; verify real surface (UI: browser); after 2+ fix/perf turns, diff & falsify/reset; "
     "design-gate deps/auth/schema/contracts/CI; review schema/migration & cross-cutting; no implicit deploy; "
     'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
 )
@@ -119,7 +119,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"\b(?:ui|ux|frontend|layout|css|dom|responsive|mobile|browser|rendered|visual|design\s+guide)\b",
             re.IGNORECASE,
         ),
-        "Signal[ui]: verify live rendered UI in a real browser (Desktop + Mobile viewports, zero console/network/layout regressions); build/unit tests alone are proxy, not proof.",
+        "Signal[ui]: verify live UI in browser (MCP -> browser subagent -> headless Playwright PNG+console+DOM; Desktop + Mobile); never stamp verified on build/unit tests alone.",
     ),
     (
         "delivery",
@@ -132,6 +132,12 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
 )
 MULTI_FILE_REVIEW_THRESHOLD = 4
 DIFF_LINES_REVIEW_THRESHOLD = 250
+UI_CRAFT_FILES_THRESHOLD = 2
+UI_CRAFT_LINES_THRESHOLD = 40
+REPEAT_FILE_LEARN_THRESHOLD = 3
+MAX_REPEAT_FILE_ENTRIES = 32
+MAX_REPEAT_FILE_COUNT = 999
+MAX_REPEAT_FILE_KEY_LENGTH = 256
 SENSITIVE_REVIEW_PATH = re.compile(
     r"(?:^|/)(?:[^/]*(?:auth|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
     re.IGNORECASE,
@@ -166,8 +172,16 @@ WORKSPACE_SIGNAL_TEXTS: dict[str, str] = {
         "Signal[review]: 4+ files, 250+ lines, or sensitive boundary changed; run cold-context review "
         "(patpat-review / patpat-reviewer) after fresh verify before reporting."
     ),
+    "craft": (
+        "Signal[craft]: UI wave detected; apply patpat-unslop + host design skills; "
+        "cut generic AI cliches/placeholder copy; verify Desktop + Mobile craft."
+    ),
+    "learn": (
+        "Signal[learn]: recurring churn detected (3+ turns); after verify, propose one structural guard "
+        "via patpat-learn (test/lint/validator, wait for approval)."
+    ),
 }
-SIGNAL_PRIORITY: tuple[str, ...] = ("delivery", "review", "ui", "debug", "perf")
+SIGNAL_PRIORITY: tuple[str, ...] = ("delivery", "review", "ui", "debug", "perf", "craft", "learn")
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
 
@@ -574,6 +588,7 @@ def state_value(
     last_initial_num_steps: int | None = None,
     consecutive_fix_turns: int | None = None,
     last_dirty_signature: str | None = None,
+    repeat_file_counts: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     timestamp = now_iso(now_ms)
     value: dict[str, Any] = {
@@ -593,6 +608,8 @@ def state_value(
         value["consecutiveFixTurns"] = consecutive_fix_turns
     if last_dirty_signature is not None:
         value["lastDirtySignature"] = last_dirty_signature
+    if repeat_file_counts:
+        value["repeatFileCounts"] = repeat_file_counts
     return value
 
 
@@ -632,7 +649,13 @@ def state_pair_is_valid(
     ttl_ms: int,
 ) -> bool:
     state_keys = {"schema", "active", "createdAt", "updatedAt", "projectFingerprint", "sessionBinding", "activationId"}
-    optional_state_keys = {"lastPromptHash", "lastInitialNumSteps", "consecutiveFixTurns", "lastDirtySignature"}
+    optional_state_keys = {
+        "lastPromptHash",
+        "lastInitialNumSteps",
+        "consecutiveFixTurns",
+        "lastDirtySignature",
+        "repeatFileCounts",
+    }
     receipt_keys = {"schema", "event", "lastHookAt", "projectFingerprint", "sessionBinding", "activationId"}
     state_key_set = set(state)
     if (
@@ -657,6 +680,22 @@ def state_pair_is_valid(
         fix_turns = state.get("consecutiveFixTurns")
         if not isinstance(fix_turns, int) or isinstance(fix_turns, bool) or fix_turns < 0:
             return False
+    if "repeatFileCounts" in state:
+        repeat_counts = state.get("repeatFileCounts")
+        if not isinstance(repeat_counts, dict) or len(repeat_counts) > MAX_REPEAT_FILE_ENTRIES:
+            return False
+        for path_key, count_val in repeat_counts.items():
+            if (
+                not isinstance(path_key, str)
+                or not path_key
+                or len(path_key) > MAX_REPEAT_FILE_KEY_LENGTH
+                or "\0" in path_key
+                or not isinstance(count_val, int)
+                or isinstance(count_val, bool)
+                or count_val < 1
+                or count_val > MAX_REPEAT_FILE_COUNT
+            ):
+                return False
     activation_id = state.get("activationId")
     updated_ms = timestamp_ms(state.get("updatedAt"))
     created_ms = timestamp_ms(state.get("createdAt"))
@@ -764,6 +803,7 @@ def _refresh_state(
     last_initial_num_steps: int | None = None,
     consecutive_fix_turns: int | None = None,
     last_dirty_signature: str | None = None,
+    repeat_file_counts: dict[str, int] | None = None,
 ) -> None:
     persist(
         targets,
@@ -777,6 +817,7 @@ def _refresh_state(
             last_initial_num_steps=last_initial_num_steps,
             consecutive_fix_turns=consecutive_fix_turns,
             last_dirty_signature=last_dirty_signature,
+            repeat_file_counts=repeat_file_counts,
         ),
         receipt_value(fingerprint, binding, activation_id, event, effective_ms),
     )
@@ -787,6 +828,48 @@ def _current_fix_turns(current: dict[str, Any] | None) -> int:
         return 0
     raw = current.get("consecutiveFixTurns")
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
+def _current_dirty_signature(current: dict[str, Any] | None) -> str | None:
+    if not current:
+        return None
+    raw = current.get("lastDirtySignature")
+    return raw if isinstance(raw, str) and ACTIVATION_ID.fullmatch(raw) else None
+
+
+def _current_repeat_file_counts(current: dict[str, Any] | None) -> dict[str, int]:
+    if not current:
+        return {}
+    raw = current.get("repeatFileCounts")
+    if not isinstance(raw, dict):
+        return {}
+    cleaned: dict[str, int] = {}
+    for k, v in raw.items():
+        if isinstance(k, str) and k and len(k) <= MAX_REPEAT_FILE_KEY_LENGTH and "\0" not in k:
+            if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_REPEAT_FILE_COUNT:
+                cleaned[k] = v
+    return cleaned
+
+
+def _next_repeat_file_counts(
+    current: dict[str, Any] | None,
+    changed_files: tuple[str, ...],
+    dirty_sig: str | None,
+) -> dict[str, int]:
+    counts = _current_repeat_file_counts(current)
+    if dirty_sig is None or not changed_files:
+        return counts
+    prev_sig = current.get("lastDirtySignature") if current else None
+    if isinstance(prev_sig, str) and prev_sig == dirty_sig:
+        return counts
+    for path in dict.fromkeys(changed_files):
+        key = path[:MAX_REPEAT_FILE_KEY_LENGTH]
+        if key and "\0" not in key:
+            counts[key] = min(counts.get(key, 0) + 1, MAX_REPEAT_FILE_COUNT)
+    if len(counts) > MAX_REPEAT_FILE_ENTRIES:
+        top = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:MAX_REPEAT_FILE_ENTRIES]
+        counts = dict(top)
+    return counts
 
 
 def _parse_porcelain_paths(porcelain: str) -> tuple[str, ...]:
@@ -819,17 +902,27 @@ def _count_diff_changed_lines(diff_text: str) -> int:
 def classify_workspace_signals(
     changed_files: tuple[str, ...],
     changed_lines: int = 0,
+    repeat_file_counts: Mapping[str, int] | None = None,
+    consecutive_fix_turns: int = 0,
 ) -> tuple[str, ...]:
-    """Derive language-agnostic workspace signals from dirty git file paths and diff size."""
+    """Derive language-agnostic workspace signals from dirty git file paths, diff size, and churn."""
     signals: list[str] = []
-    if any(Path(path).suffix.lower() in UI_FILE_EXTENSIONS for path in changed_files):
+    ui_files = tuple(path for path in changed_files if Path(path).suffix.lower() in UI_FILE_EXTENSIONS)
+    if ui_files:
         signals.append("ui")
+        if len(ui_files) >= UI_CRAFT_FILES_THRESHOLD or changed_lines >= UI_CRAFT_LINES_THRESHOLD:
+            signals.append("craft")
     if (
         len(changed_files) >= MULTI_FILE_REVIEW_THRESHOLD
         or changed_lines >= DIFF_LINES_REVIEW_THRESHOLD
         or any(SENSITIVE_REVIEW_PATH.search(path) for path in changed_files)
     ):
         signals.append("review")
+    has_repeat_churn = bool(
+        repeat_file_counts and any(count >= REPEAT_FILE_LEARN_THRESHOLD for count in repeat_file_counts.values())
+    )
+    if has_repeat_churn or consecutive_fix_turns >= REPEAT_FILE_LEARN_THRESHOLD:
+        signals.append("learn")
     return tuple(signals)
 
 
@@ -933,6 +1026,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                 event,
                 str(current.get("createdAt")),
                 consecutive_fix_turns=_current_fix_turns(current),
+                last_dirty_signature=_current_dirty_signature(current),
+                repeat_file_counts=_current_repeat_file_counts(current),
             )
         return None
     if event == "SessionStart":
@@ -950,6 +1045,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             event,
             str(current.get("createdAt")),
             consecutive_fix_turns=_current_fix_turns(current),
+            last_dirty_signature=_current_dirty_signature(current),
+            repeat_file_counts=_current_repeat_file_counts(current),
         )
         return context_output(event, STICKY_CONTEXT)
     if event == "PreInvocation":
@@ -993,6 +1090,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         last_prompt_hash=prompt_hash,
                         last_initial_num_steps=init_steps,
                         consecutive_fix_turns=_current_fix_turns(current),
+                        last_dirty_signature=_current_dirty_signature(current),
+                        repeat_file_counts=_current_repeat_file_counts(current),
                     )
                     return context_output(event, STICKY_CONTEXT)
                 if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
@@ -1007,6 +1106,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         last_prompt_hash=prompt_hash,
                         last_initial_num_steps=init_steps,
                         consecutive_fix_turns=_current_fix_turns(current),
+                        last_dirty_signature=_current_dirty_signature(current),
+                        repeat_file_counts=_current_repeat_file_counts(current),
                     )
                 return None
         init_fix_turns = 1 if ("debug" in turn_signals or "perf" in turn_signals) else 0
@@ -1050,14 +1151,29 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     last_prompt_hash=prompt_hash,
                     last_initial_num_steps=init_steps,
                     consecutive_fix_turns=_current_fix_turns(current),
+                    last_dirty_signature=_current_dirty_signature(current),
+                    repeat_file_counts=_current_repeat_file_counts(current),
                 )
             return None
         dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
-        merged_signals = _merge_signals(turn_signals, classify_workspace_signals(changed_files, changed_lines))
         next_fix_turns = (
             _current_fix_turns(current)
             if same_prompt
             else _next_fix_turns(current, turn_signals, dirty_sig)
+        )
+        next_repeat_counts = (
+            _current_repeat_file_counts(current)
+            if same_prompt
+            else _next_repeat_file_counts(current, changed_files, dirty_sig)
+        )
+        merged_signals = _merge_signals(
+            turn_signals,
+            classify_workspace_signals(
+                changed_files,
+                changed_lines,
+                repeat_file_counts=next_repeat_counts,
+                consecutive_fix_turns=next_fix_turns,
+            ),
         )
         _refresh_state(
             targets,
@@ -1071,13 +1187,23 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             last_initial_num_steps=init_steps,
             consecutive_fix_turns=next_fix_turns,
             last_dirty_signature=dirty_sig,
+            repeat_file_counts=next_repeat_counts,
         )
         if compacted:
             return context_output(event, STICKY_CONTEXT)
         return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, merged_signals, next_fix_turns))
     dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
-    merged_signals = _merge_signals(turn_signals, classify_workspace_signals(changed_files, changed_lines))
     next_fix_turns = _next_fix_turns(current, turn_signals, dirty_sig)
+    next_repeat_counts = _next_repeat_file_counts(current, changed_files, dirty_sig)
+    merged_signals = _merge_signals(
+        turn_signals,
+        classify_workspace_signals(
+            changed_files,
+            changed_lines,
+            repeat_file_counts=next_repeat_counts,
+            consecutive_fix_turns=next_fix_turns,
+        ),
+    )
     _refresh_state(
         targets,
         fingerprint,
@@ -1088,6 +1214,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         str(current.get("createdAt")),
         consecutive_fix_turns=next_fix_turns,
         last_dirty_signature=dirty_sig,
+        repeat_file_counts=next_repeat_counts,
     )
     return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, merged_signals, next_fix_turns))
 

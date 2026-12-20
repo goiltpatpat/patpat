@@ -22,6 +22,7 @@ Read this once per session when the host is Claude Code (CLI, desktop, IDE, or `
 | Read-only investigator | `Agent` with `subagent_type: "Explore"`. The brief says "do not edit files". Check `git status` afterward (or snapshot hashes in non-Git workspaces). |
 | Writable worker with its own worktree | `Agent` with `isolation: "worktree"`. This gives a separate checkout and Git index. Process, port, key, and external-resource isolation are not implied. Prove them before the earned-parallelism gate passes. |
 | Model per role | `model: "opus"`, `"sonnet"`, or `"haiku"`, following [patpat-setup](../../patpat-setup/SKILL.md) guidance. Omit `model` to inherit the session model. |
+| Platform-native capabilities | Autonomously use installed MCP servers, `WebSearch`/`WebFetch` (isolated per untrusted-input rules), and relevant host skills without waiting to be named; never expand mutation or delivery authority. |
 
 A worker's report is a candidate; verify it yourself before reporting.
 

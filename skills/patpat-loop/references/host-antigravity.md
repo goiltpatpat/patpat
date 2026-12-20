@@ -23,11 +23,18 @@ Call `swarm` only when `/swarm` or an active swarm is authorized.
 | Writable worker with its own worktree | `swarm` with `workspace: "share"` or `"branch"` on disjoint files. Process, port, key, and external-resource isolation are not implied; prove them before the earned-parallelism gate passes. |
 | Artifacts and scratch files | `<appDataDir>/brain/<conversation-id>/scratch/` for temporary scripts, diffs, and intermediate outputs. |
 
+## Platform-native autonomy
+
+Proactively pick the strongest Antigravity surface without waiting to be named (within authority, safety, and untrusted-input isolation):
+- **UI verify**: `chrome-devtools` MCP -> `browser` subagent (inline worker contract) -> headless Playwright PNG+console+overflow; never stamp `verified` on build/tests alone.
+- **UI craft / assets**: installed design skills (`gemini-frontend-design`, `modern-web-guidance`, `frontend-design`) + `image-generator`.
+- **Research / fan-out**: `search_web`, `deep-research`, read-only MCP docs (isolated), `invoke_subagent`/`run_workflow` (`swarm` only under `/swarm`).
+
 A worker's report is a candidate; verify it yourself before reporting.
 
 ## Sticky mode and hooks
 
-The `PreInvocation` hook (`hooks/scripts/patpat_loop_state.py --format antigravity`) injects `STICKY_CONTEXT_COMPACT` on neutral active turns, appends priority-ordered prompt signals (`debug`, `perf`, `ui`, `delivery`), language-agnostic workspace-diff signals (`ui` on dirty frontend/SSR/CSS files, `review` on 4+ dirty files, 250+ changed lines, or sensitive paths), and an anti-thrash circuit breaker after 2+ consecutive fix/perf turns, and restores full `STICKY_CONTEXT` after compaction (when `lastInitialNumSteps` drops). A trusted receipt is present only when that context appears in your session; otherwise report `current-turn-only` after a restart.
+The `PreInvocation` hook (`hooks/scripts/patpat_loop_state.py --format antigravity`) injects `STICKY_CONTEXT_COMPACT` on neutral turns, priority prompt signals (`debug`, `perf`, `ui`, `delivery`), workspace signals (`ui`, `craft` on UI waves, `review` on 4+ files/250+ lines/sensitive paths, `learn` on 3+ turn churn), and a 2+ turn circuit breaker, restoring `STICKY_CONTEXT` after compaction (`lastInitialNumSteps` drop). A trusted receipt exists only when injected; otherwise report `current-turn-only` after restart.
 
 ## Delivery
 

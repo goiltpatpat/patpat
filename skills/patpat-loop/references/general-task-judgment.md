@@ -1,6 +1,6 @@
 # General Task Judgment
 
-Use this path for requested work outside software engineering. Keep it proportionate: a simple answer does not need a project plan or new files. Follow applicable host and domain skills; this path does not replace them or change their authority. Mirror the user's natural language and register, elevate vague asks into clear deliverables before acting, and omit engineering ceremony unless a repository boundary is touched.
+Use this path for requested work outside software engineering. Keep it proportionate: a simple answer does not need a project plan or new files. Follow applicable host and domain skills; this path does not replace them or change their authority. Mirror the user's natural language and register, silently elevate vague asks into domain/craft terms, non-generic first-principles criteria, and clear deliverables before acting, and omit engineering ceremony unless a repository boundary is touched.
 
 1. Identify the user's outcome, audience, constraints, available evidence, and authorized actions. For mixed work, identify each deliverable and its dependencies; keep engineering gates for code, repository changes, and Git delivery. A non-code artifact in a repository also needs the appropriate domain verification.
 2. Inspect what is available and distinguish observations, assumptions, and unknowns. When understanding a system matters, trace the relevant people, components, interactions, and trust boundaries against evidence; do not invent missing connections.
