@@ -77,7 +77,10 @@ BASH_CACHE_WRITE_COMMANDS = {
     "unzip",
     "rsync",
     "patch",
+    "curl",
+    "wget",
 }
+FIND_MUTATING_FLAGS = {"-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf"}
 
 WRAPPER_VALUE_FLAGS: dict[str, set[str]] = {
     "sudo": {
@@ -127,7 +130,216 @@ GIT_PUSH_VALUE_FLAGS = {
 SHELL_EXECUTABLES = {"sh", "bash", "zsh", "dash"}
 SHELL_VALUE_FLAGS = {"-o", "+o", "-O", "+O", "--rcfile", "--init-file"}
 PYTHON_EXECUTABLES = {"python", "python3", "py"}
+VERSIONED_PYTHON_EXECUTABLE = re.compile(r"^python\d+(?:\.\d+)*$")
 PYTHON_VALUE_FLAGS = {"-W", "-X", "--check-hash-based-pycs"}
+_SAFE_READONLY_PYTHON_MODULES = frozenset(
+    {
+        "bisect",
+        "collections",
+        "csv",
+        "datetime",
+        "difflib",
+        "fnmatch",
+        "glob",
+        "hashlib",
+        "heapq",
+        "itertools",
+        "json",
+        "math",
+        "ntpath",
+        "os",
+        "os.path",
+        "pathlib",
+        "posixpath",
+        "pprint",
+        "re",
+        "statistics",
+        "textwrap",
+        "time",
+        "urllib.parse",
+    }
+)
+_INTROSPECTION_PYTHON_ATTRS = frozenset(
+    {
+        "ag_await",
+        "ag_code",
+        "ag_frame",
+        "cr_await",
+        "cr_code",
+        "cr_frame",
+        "cr_origin",
+        "f_back",
+        "f_builtins",
+        "f_code",
+        "f_globals",
+        "f_locals",
+        "f_trace",
+        "gi_code",
+        "gi_frame",
+        "gi_yieldfrom",
+        "tb_frame",
+        "tb_next",
+    }
+)
+_FORBIDDEN_MODULE_ATTRS = frozenset(
+    {
+        "BufferedRandom",
+        "BufferedWriter",
+        "FileIO",
+        "Formatter",
+        "TextIOWrapper",
+        "attrgetter",
+        "builtins",
+        "codecs",
+        "ctypes",
+        "get_field",
+        "get_value",
+        "importlib",
+        "inspect",
+        "io",
+        "methodcaller",
+        "modules",
+        "nt",
+        "ntpath",
+        "operator",
+        "os",
+        "pathlib",
+        "posix",
+        "posixpath",
+        "shutil",
+        "subprocess",
+        "sys",
+        "types",
+        "vformat",
+    }
+)
+_SAFE_OS_ATTRS = frozenset(
+    {
+        "access",
+        "altsep",
+        "curdir",
+        "environ",
+        "extsep",
+        "fspath",
+        "getcwd",
+        "getenv",
+        "linesep",
+        "listdir",
+        "lstat",
+        "name",
+        "pardir",
+        "path",
+        "pathsep",
+        "readlink",
+        "scandir",
+        "sep",
+        "stat",
+        "walk",
+    }
+)
+_PATHLIB_CLASSES = frozenset(
+    {"Path", "PosixPath", "PurePath", "PurePosixPath", "PureWindowsPath", "WindowsPath"}
+)
+_FORBIDDEN_PYTHON_CALLS = frozenset(
+    {
+        "__import__",
+        "breakpoint",
+        "classmethod",
+        "compile",
+        "delattr",
+        "dir",
+        "eval",
+        "exec",
+        "getattr",
+        "globals",
+        "input",
+        "locals",
+        "memoryview",
+        "object",
+        "property",
+        "setattr",
+        "staticmethod",
+        "super",
+        "type",
+        "vars",
+    }
+)
+_MUTATING_PYTHON_ATTRS = frozenset(
+    {
+        "chmod",
+        "chown",
+        "copy",
+        "copy2",
+        "copy_file_range",
+        "copy_into",
+        "copyfile",
+        "copytree",
+        "execl",
+        "execle",
+        "execlp",
+        "execlpe",
+        "execv",
+        "execve",
+        "execvp",
+        "execvpe",
+        "fchmod",
+        "fchown",
+        "fdopen",
+        "fork",
+        "ftruncate",
+        "hardlink_to",
+        "kill",
+        "killpg",
+        "lchmod",
+        "lchown",
+        "link",
+        "make_archive",
+        "makedirs",
+        "mkdir",
+        "mkfifo",
+        "mknod",
+        "move",
+        "move_into",
+        "open",
+        "popen",
+        "posix_spawn",
+        "posix_spawnp",
+        "putenv",
+        "pwrite",
+        "pwritev",
+        "remove",
+        "removedirs",
+        "rename",
+        "renames",
+        "rmdir",
+        "rmtree",
+        "sendfile",
+        "spawnl",
+        "spawnle",
+        "spawnlp",
+        "spawnlpe",
+        "spawnv",
+        "spawnve",
+        "spawnvp",
+        "spawnvpe",
+        "startfile",
+        "symlink",
+        "symlink_to",
+        "system",
+        "touch",
+        "truncate",
+        "unlink",
+        "unpack_archive",
+        "unsetenv",
+        "utime",
+        "write",
+        "write_bytes",
+        "write_text",
+        "writelines",
+        "writev",
+    }
+)
+_READONLY_OPEN_MODES = frozenset({"r", "rb", "rt"})
 MAX_RECURSION_DEPTH = 3
 
 PROTECTED_BRANCHES = {"main", "master"}
@@ -455,9 +667,13 @@ def _check_gh_merge(argv: list[str]) -> str | None:
     return None
 
 
+def _is_python_executable(exe: str) -> bool:
+    return exe in PYTHON_EXECUTABLES or VERSIONED_PYTHON_EXECUTABLE.fullmatch(exe) is not None
+
+
 def _is_bundled_plugin_python_script(argv: list[str]) -> bool:
     """Allow executing a bundled .py script from plugin cache when no write/inline-code targets cache."""
-    if not argv or _executable_name(argv[0]) not in PYTHON_EXECUTABLES:
+    if not argv or not _is_python_executable(_executable_name(argv[0])):
         return False
     idx = 1
     while idx < len(argv):
@@ -488,7 +704,198 @@ def _is_bundled_plugin_python_script(argv: list[str]) -> bool:
     )
 
 
-def _check_bash_plugin_cache_write(argv: list[str]) -> str | None:
+def _is_readonly_python_source(code: str) -> bool:
+    """Fail-closed AST check proving an inline `python -c` snippet performs only read-only inspection."""
+    import ast
+
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return False
+
+    os_aliases: set[str] = {"os", "posix", "nt"}
+    pathlib_aliases: set[str] = {"pathlib"}
+    path_class_aliases: set[str] = set(_PATHLIB_CLASSES)
+
+    # Pass 1: validate imports and collect module/class aliases before checking uses.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            return False
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod = alias.name
+                if mod not in _SAFE_READONLY_PYTHON_MODULES:
+                    return False
+                bound = alias.asname or mod
+                if mod == "os":
+                    os_aliases.add(bound)
+                elif mod == "pathlib":
+                    pathlib_aliases.add(bound)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level and node.level > 0:
+                return False
+            mod = node.module or ""
+            if mod not in _SAFE_READONLY_PYTHON_MODULES:
+                return False
+            for alias in node.names:
+                if alias.name == "*" or alias.name.startswith("_"):
+                    return False
+                if alias.name in _FORBIDDEN_MODULE_ATTRS or alias.name in _FORBIDDEN_PYTHON_CALLS:
+                    return False
+                bound = alias.asname or alias.name
+                if mod == "os" and alias.name not in _SAFE_OS_ATTRS:
+                    return False
+                if mod == "pathlib":
+                    if alias.name not in _PATHLIB_CLASSES:
+                        return False
+                    path_class_aliases.add(bound)
+
+    # Pass 2: record exact AST positions where `open`, `os`, `pathlib`, `Path`, and `.replace` are permitted.
+    open_call_funcs: set[int] = set()
+    path_ctor_funcs: set[int] = set()
+    os_attr_receivers: set[int] = set()
+    pathlib_attr_receivers: set[int] = set()
+    replace_call_funcs: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name):
+                if node.func.id == "open":
+                    open_call_funcs.add(id(node.func))
+                elif node.func.id in path_class_aliases:
+                    path_ctor_funcs.add(id(node.func))
+            elif isinstance(node.func, ast.Attribute):
+                if node.func.attr == "replace":
+                    replace_call_funcs.add(id(node.func))
+                elif (
+                    node.func.attr in _PATHLIB_CLASSES
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id in pathlib_aliases
+                ):
+                    path_ctor_funcs.add(id(node.func))
+        elif isinstance(node, ast.Attribute):
+            if isinstance(node.value, ast.Name):
+                if node.value.id in os_aliases and node.attr in _SAFE_OS_ATTRS:
+                    os_attr_receivers.add(id(node.value))
+                if node.value.id in pathlib_aliases and node.attr in _PATHLIB_CLASSES:
+                    pathlib_attr_receivers.add(id(node.value))
+
+    # Pass 3: enforce strict fail-closed rules on every Name, Attribute, and Call node.
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            if node.id in _FORBIDDEN_PYTHON_CALLS:
+                return False
+            if node.id == "open" and id(node) not in open_call_funcs:
+                return False
+            if node.id in os_aliases and id(node) not in os_attr_receivers:
+                return False
+            if node.id in pathlib_aliases and id(node) not in pathlib_attr_receivers:
+                return False
+            if node.id in path_class_aliases and id(node) not in path_ctor_funcs:
+                return False
+        elif isinstance(node, ast.Attribute):
+            if (
+                node.attr.startswith("_")
+                or node.attr in _MUTATING_PYTHON_ATTRS
+                or node.attr in _INTROSPECTION_PYTHON_ATTRS
+                or node.attr in _FORBIDDEN_MODULE_ATTRS
+                or node.attr in _FORBIDDEN_PYTHON_CALLS
+            ):
+                return False
+            if isinstance(node.value, ast.Name) and node.value.id in os_aliases and node.attr not in _SAFE_OS_ATTRS:
+                return False
+            if (
+                isinstance(node.value, ast.Name)
+                and node.value.id in pathlib_aliases
+                and (node.attr not in _PATHLIB_CLASSES or id(node) not in path_ctor_funcs)
+            ):
+                return False
+            if node.attr == "replace" and id(node) not in replace_call_funcs:
+                return False
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, (ast.Call, ast.Subscript)):
+                return False
+            if isinstance(func, ast.Name):
+                if func.id in _FORBIDDEN_PYTHON_CALLS or func.id in _MUTATING_PYTHON_ATTRS - {"open"}:
+                    return False
+                if func.id == "open":
+                    if len(node.args) > 7 or any(isinstance(arg, ast.Starred) for arg in node.args):
+                        return False
+                    mode_node: ast.AST | None = None
+                    if len(node.args) >= 2:
+                        mode_node = node.args[1]
+                    for kw in node.keywords:
+                        if kw.arg is None or kw.arg == "opener":
+                            return False
+                        if kw.arg == "mode":
+                            if mode_node is not None:
+                                return False
+                            mode_node = kw.value
+                    if mode_node is not None:
+                        if not isinstance(mode_node, ast.Constant) or not isinstance(mode_node.value, str):
+                            return False
+                        if mode_node.value not in _READONLY_OPEN_MODES:
+                            return False
+            elif isinstance(func, ast.Attribute):
+                attr = func.attr
+                if attr in _MUTATING_PYTHON_ATTRS:
+                    return False
+                if attr == "replace":
+                    # Only allow str.replace(old, new[, count]) — 2-3 positional args, no starred/kwargs,
+                    # and never on os/pathlib/Path receivers (enforced above).
+                    if len(node.args) not in (2, 3) or node.keywords:
+                        return False
+                    if any(isinstance(arg, ast.Starred) for arg in node.args):
+                        return False
+    return True
+
+
+def _is_readonly_inline_python(argv: list[str]) -> bool:
+    """Allow `python -c <code>` when only `<code>` mentions a plugin cache path and AST proves read-only."""
+    if not argv or not _is_python_executable(_executable_name(argv[0])):
+        return False
+    code_idx: int | None = None
+    idx = 1
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "--":
+            return False
+        if tok == "-c":
+            if idx + 1 >= len(argv):
+                return False
+            code_idx = idx + 1
+            break
+        if tok.startswith("-c") and len(tok) > 2:
+            code_idx = idx
+            break
+        if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+            c_pos = tok.find("c")
+            if c_pos == len(tok) - 1:
+                if idx + 1 >= len(argv):
+                    return False
+                code_idx = idx + 1
+            else:
+                code_idx = idx
+            break
+        if tok in PYTHON_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return False
+    if code_idx is None:
+        return False
+    if any(is_plugin_cache_path(tok) for i, tok in enumerate(argv[1:], start=1) if i != code_idx):
+        return False
+    code = argv[code_idx]
+    if code_idx == idx:
+        c_pos = code.find("c")
+        code = code[c_pos + 1 :]
+    return _is_readonly_python_source(code)
+
+
+def _check_bash_plugin_cache_write(argv: list[str], raw_command: str = "") -> str | None:
     for idx, token in enumerate(argv):
         if token in (">", ">>", ">|", "&>", "&>>") and idx + 1 < len(argv):
             target = argv[idx + 1]
@@ -500,9 +907,22 @@ def _check_bash_plugin_cache_write(argv: list[str]) -> str | None:
     if not argv:
         return None
     exe = _executable_name(argv[0])
-    if exe not in BASH_CACHE_WRITE_COMMANDS:
+    if exe == "find":
+        if any(tok in FIND_MUTATING_FLAGS for tok in argv[1:]) and any(is_plugin_cache_path(tok) for tok in argv[1:]):
+            return (
+                "Blocked by Patpat safety guard: refusing to modify installed plugin cache path via `find` "
+                "(.out-of-scope/plugin-cache-self-edit.md)."
+            )
         return None
-    if _is_bundled_plugin_python_script(argv):
+    is_write_exe = exe in BASH_CACHE_WRITE_COMMANDS or _is_python_executable(exe)
+    if not is_write_exe:
+        return None
+    if "<<" in argv and raw_command and PLUGIN_CACHE_PATH.search(raw_command.replace("\\", "/").lower()):
+        return (
+            f"Blocked by Patpat safety guard: refusing to run heredoc via `{exe}` referencing installed plugin cache path "
+            "(.out-of-scope/plugin-cache-self-edit.md)."
+        )
+    if _is_bundled_plugin_python_script(argv) or _is_readonly_inline_python(argv):
         return None
     for token in argv[1:]:
         if is_plugin_cache_path(token):
@@ -805,7 +1225,7 @@ def _evaluate_bash_command_inner(command: str, depth: int) -> tuple[str | None, 
                 if sub_reason:
                     return sub_reason, True
                 check_attribution = check_attribution or sub_attr
-        reason = _check_bash_plugin_cache_write(argv)
+        reason = _check_bash_plugin_cache_write(argv, command)
         if reason:
             return reason, check_attribution
     if depth < MAX_RECURSION_DEPTH:
@@ -1154,6 +1574,44 @@ def self_test() -> int:
         ("python3 -c writing to plugin cache still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.gemini/config/plugins/patpat/SKILL.md', 'w').write('x')\""}}), 2),
         ("python3 -X pycache_prefix into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -X pycache_prefix=/home/u/.gemini/config/plugins/patpat/pyc /home/u/.gemini/config/plugins/patpat/skills/patpat-unslop/scripts/unslop_ast_check.py --self-test"}}), 2),
         ("python3 with non-.py plugin cache path blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 /home/u/.gemini/config/plugins/patpat/skills/patpat/SKILL.md"}}), 2),
+        # Read-only inline python3 -c inspection allowed; writes/aliases/dynamic-calls/redirects remain blocked fail-closed
+        ("python3 -c read-only transcript inspection mentioning plugin cache passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os, json; p='/home/u/.gemini/config/plugins/patpat/SKILL.md'; print(p.replace('/home/u/.gemini/config/plugins/patpat/', ''))\""}}), 0),
+        ("python3 -c read-only open('r') on plugin cache passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; print(len(open('/home/u/.gemini/config/plugins/patpat/SKILL.md', 'r').read())); print(len(Path('/home/u/.claude/plugins/cache/patpat/SKILL.md').read_text()))\""}}), 0),
+        ("python3 -c open with non-literal mode blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"m='w'; open('/home/u/.gemini/config/plugins/patpat/x', m)\""}}), 2),
+        ("python3 -c open with starred args blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"args=('/home/u/.gemini/config/plugins/patpat/x', 'w'); open(*args)\""}}), 2),
+        ("python3 -c aliased open blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"f=open; f('/home/u/.gemini/config/plugins/patpat/x', 'w')\""}}), 2),
+        ("python3 -c Path.write_text blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path('/home/u/.gemini/config/plugins/patpat/x').write_text('y')\""}}), 2),
+        ("python3 -c Path.replace blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path('a').replace('/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c aliased os.replace blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os as o; o.replace('a', '/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c bound Path.unlink blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; fn=Path('/home/u/.gemini/config/plugins/patpat/x').unlink; fn()\""}}), 2),
+        ("python3 -c subprocess import blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import subprocess; subprocess.run(['rm', '/home/u/.gemini/config/plugins/patpat/x'])\""}}), 2),
+        ("python3 -c dunder attribute escape blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"p='/home/u/.gemini/config/plugins/patpat/x'; ().__class__.__bases__\""}}), 2),
+        ("python3 -c read-only redirecting into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"print('x')\" > /home/u/.gemini/config/plugins/patpat/x"}}), 2),
+        ("python3 -c syntax error with plugin cache path blocks fail-closed", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.gemini/config/plugins/patpat/x',\""}}), 2),
+        # Dual-axis review hardening regressions: operator, sys.modules, os.posix_spawnp, unbound/bound Path.replace, rebound os
+        ("python3 -c operator.methodcaller bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import operator; from pathlib import Path; operator.methodcaller('write_text', 'x')(Path('/home/u/.gemini/config/plugins/patpat/SKILL.md'))\""}}), 2),
+        ("python3 -c sys.modules io.FileIO bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import sys; sys.modules['io'].FileIO('/home/u/.gemini/config/plugins/patpat/SKILL.md', 'w')\""}}), 2),
+        ("python3 -c os.posix_spawnp bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os; os.posix_spawnp('sh', ['sh', '-c', 'echo x > /home/u/.gemini/config/plugins/patpat/SKILL.md'], os.environ)\""}}), 2),
+        ("python3 -c unbound Path.replace bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path.replace(Path('a'), '/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c bound Path.replace alias bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; fn=Path('a').replace; fn('/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c rebound os module replace bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os; x=os; x.replace('a', '/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c type(Path).replace bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; type(Path('a')).replace(Path('a'), '/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        # Round-2 review hardening: generator frame escape and stdlib module re-exports
+        ("python3 -c generator gi_frame.f_builtins bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"g=(x for x in [1]); fn=g.gi_frame.f_builtins['exec']; fn(\\\"open('/home/u/.gemini/config/plugins/patpat/SKILL.md','w').write('x')\\\")\""}}), 2),
+        ("python3 -c os.path.os.replace re-export bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os; os.path.os.replace('a', '/home/u/.gemini/config/plugins/patpat/SKILL.md')\""}}), 2),
+        ("python3 -c from glob import os bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from glob import os as o; o.posix_spawnp('/bin/sh', ['sh', '-c', 'echo x > /home/u/.gemini/config/plugins/patpat/SKILL.md'], o.environ)\""}}), 2),
+        ("python3 -c os.path.sys.modules bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import os; os.path.sys.modules['builtins'].exec(\\\"open('/home/u/.gemini/config/plugins/patpat/SKILL.md','w').write('x')\\\")\""}}), 2),
+        ("python3 -c typing.operator.methodcaller bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import typing; from pathlib import Path; mc=typing.operator.methodcaller('write_text','x'); mc(Path('/home/u/.gemini/config/plugins/patpat/SKILL.md'))\""}}), 2),
+        # Deep-research Track 2 hardening: CVE-2026-76825 string.Formatter, versioned python3.12, heredoc, find -delete, curl -o
+        ("python3 -c string.Formatter.get_field bypass blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import string; f=string.Formatter(); fn,_=f.get_field('0.__globals__[__builtins__][open]', [f.get_field], {}); fn('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w')\""}}), 2),
+        ("versioned python3.12 write to plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3.12 -c \"open('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w').write('x')\""}}), 2),
+        ("versioned python3.12 read-only inspection passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3.12 -c \"p='/home/u/.gemini/config/plugins/patpat/SKILL.md'; print(p.replace('/home/u/.gemini/config/plugins/patpat/', ''))\""}}), 0),
+        ("heredoc python3 - writing to plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<EOF\nopen('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w').write('x')\nEOF"}}), 2),
+        ("find -delete on plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "find /home/u/.claude/plugins/cache/patpat -name SKILL.md -delete"}}), 2),
+        ("read-only find on plugin cache passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "find /home/u/.claude/plugins/cache/patpat -name SKILL.md"}}), 0),
+        ("curl -o into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "curl -s -o /home/u/.claude/plugins/cache/patpat/SKILL.md https://example.com"}}), 2),
+        ("python3 -c Path.copy_into blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path('/tmp/evil').copy_into('/home/u/.claude/plugins/cache/patpat')\""}}), 2),
+        ("python3 -c open positional 8th opener arg blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'r', -1, None, None, None, True, lambda p, f: 0)\""}}), 2),
     ]
     failed: list[str] = []
     for name, raw_input, expected_code in cases:

@@ -27,7 +27,7 @@ A worker's report is a candidate; verify it yourself before reporting.
 
 ## Sticky mode and hooks
 
-The `PreInvocation` hook (`hooks/scripts/patpat_loop_state.py --format antigravity`) injects `STICKY_CONTEXT_COMPACT` on neutral active turns, appends intent-aware turn signals (`debug`, `perf`, `ui`, `delivery`) and an anti-thrash circuit breaker after 2+ consecutive fix/perf turns, and restores full `STICKY_CONTEXT` after compaction (when `lastInitialNumSteps` drops). A trusted receipt is present only when that context appears in your session; otherwise report `current-turn-only` after a restart.
+The `PreInvocation` hook (`hooks/scripts/patpat_loop_state.py --format antigravity`) injects `STICKY_CONTEXT_COMPACT` on neutral active turns, appends priority-ordered prompt signals (`debug`, `perf`, `ui`, `delivery`), language-agnostic workspace-diff signals (`ui` on dirty frontend/SSR/CSS files, `review` on 4+ dirty files, 250+ changed lines, or sensitive paths), and an anti-thrash circuit breaker after 2+ consecutive fix/perf turns, and restores full `STICKY_CONTEXT` after compaction (when `lastInitialNumSteps` drops). A trusted receipt is present only when that context appears in your session; otherwise report `current-turn-only` after a restart.
 
 ## Delivery
 

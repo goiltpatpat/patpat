@@ -8,4 +8,4 @@ Reject synthetic mock illusions and reward-hacking bypasses (skipped tests, lint
 
 ## Close the deliverable set
 
-Reconcile every required deliverable and destination against actual rendered or live output before claiming completion (file existence, compilation, timestamps, cached output, or delivery receipts alone are not proof). Report each output separately; use `partially verified` for unchecked outputs, and mark the task incomplete if any required output is missing or failed.
+Reconcile every required deliverable and destination against actual rendered or live output before claiming completion (file existence, compilation, timestamps, cached output, or delivery receipts alone are not proof). For UI, CSS, or layout changes, builds and unit tests are proxies—inspect the live rendered interface in a real browser (Desktop and Mobile viewports for responsive layouts) or report `partially verified`. Report each output separately; use `partially verified` for unchecked outputs, and mark the task incomplete if any required output is missing or failed.

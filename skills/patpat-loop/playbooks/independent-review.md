@@ -8,7 +8,7 @@ Match reviewer isolation to blast radius so routine PRs stay fast and noise-free
 
 | Tier | Trigger | Reviewer Topology | Receipt / Gate |
 | --- | --- | --- | --- |
-| **Tier 0 (Verify only)** | Clear, bounded, reversible local edit with no delivery intent, security/auth/billing/secrets, schema/migration, cross-cutting/architecture scope, or durable-run `LEARN`/`REPORT` | 0 reviewers (`patpat-verify` only) | Local proof closure |
+| **Tier 0 (Verify only)** | Clear, bounded, reversible local edit (`< 4` files, `< 250` changed lines) with no delivery intent, security/auth/billing/secrets, schema/migration, cross-cutting/architecture scope, or durable-run `LEARN`/`REPORT` | 0 reviewers (`patpat-verify` only) | Local proof closure |
 | **Tier 1 (Standard delivery)** | Small-to-medium bounded PR (`Door: two-way`, `< 4` files, `< 250` changed lines, no high-risk surface below) | **1** fresh read-only reviewer running Spec Fidelity then Standards Compliance serially | `verify_review.py --root <workspace-root>` (`isolation: "serial"` or omitted) |
 | **Tier 2 (High-risk / Dual-Axis)** | Any `Door: one-way`, auth/security/billing/permissions/secrets/crypto, schema migration, concurrency/state machine, `>= 4` files or `>= 250` changed lines, new executable script/verifier, durable-run `LEARN`/`REPORT` or release, or explicit user request | **2 parallel fresh (non-forked)** read-only reviewers (`Spec fidelity` + `Standards compliance`) | `verify_review.py --root <workspace-root> --require-isolated-axes` (`axes: ["spec-fidelity", "standards-compliance"]`, `isolation: "parallel-fresh"`) |
 

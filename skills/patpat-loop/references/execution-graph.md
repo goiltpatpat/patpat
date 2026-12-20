@@ -10,7 +10,7 @@ FRAME
       -> PROOF CONTRACT
           -> ACT
               -> VERIFY
-                  -> REPORT (non-shipping local reversible edits only)
+                  -> REPORT (small <4-file / <250-line non-shipping local reversible edits only)
                   -> REVIEW
                       -> changes required -> INSPECT / PROOF CONTRACT / ACT -> VERIFY
                       -> LEARN? (recurring failure only)
@@ -26,7 +26,7 @@ Inspect, execute, or measure before asking. Ask only for product preference, aut
 
 Choose the smallest reliable path from signals: reversibility, blast radius, uncertainty, external side effects, security, auth, billing, architecture, duration, parallel need, and delivery or merge intent. Do not expose named user-selectable modes. Default commit-and-PR requires delivery intent.
 
-Independent review remains required before default ship, land or merge, durable-run LEARN or REPORT, and for auth, billing, secrets, schema/migration, architecture, or cross-cutting work. Focused verify without independent review is allowed only for non-shipping local reversible edits. Mutating work still defines the 5-field proof contract before editing and still verifies on the authoritative surface. `REPORT` ends the run; conditional delivery is a separate `patpat-ship` workflow and does not reopen run state.
+Independent review remains required before default ship, land or merge, durable-run LEARN or REPORT, multi-file behavioral edits (`>= 4` files or `>= 250` changed lines), and for auth, billing, secrets, schema/migration, architecture, or cross-cutting work. Focused verify without independent review is allowed only for small (`< 4` files, `< 250` changed lines) non-shipping local reversible edits. Mutating work still defines the 5-field proof contract before editing and still verifies on the authoritative surface. `REPORT` ends the run; conditional delivery is a separate `patpat-ship` workflow and does not reopen run state.
 
 Failure edges:
 

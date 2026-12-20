@@ -77,7 +77,7 @@ Read matched playbook + [execution graph](references/execution-graph.md) (durabl
 
 ```text
 FRAME (Objective, Ground truth, Surface, Pass/fail check; Shape 0/1 folds into Claim/Expect) -> INSPECT -> PROOF CONTRACT -> ACT -> VERIFY
-VERIFY -> REPORT (local reversible) | REVIEW (ship, land/merge, durable LEARN/REPORT, auth/billing/secrets/schema/migration/architecture/cross-cutting)
+VERIFY -> REPORT (small <4-file / <250-line local reversible) | REVIEW (ship, land/merge, durable LEARN/REPORT, >=4 files / >=250 lines behavioral, auth/billing/secrets/schema/migration/architecture/cross-cutting)
 REVIEW -> changes -> INSPECT/PROOF CONTRACT/ACT -> VERIFY | LEARN? -> propose & wait -> approved -> VERIFY -> REVIEW -> REPORT
 REPORT -> patpat-ship (delivery intent + fresh verify & review) | LAND? -> MERGE (passing reviewed PR + explicit land/merge)
 ```
