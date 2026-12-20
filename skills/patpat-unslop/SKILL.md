@@ -48,6 +48,10 @@ Rule numbers are stable: retired rules leave gaps and are never renumbered so cr
 19. **Keep high-value invariants; cut structural bloat.** Keep comments encoding non-obvious *why*, domain invariants, `shortcut: <limit>, <when to upgrade>` limits, concurrency fences, upstream bug URLs/RFCs, or legal notices. Cut single-caller pass-through wrappers, helpers split merely by line count, silent broad catches (`except Exception: pass`), speculative fallback flags, and duplicate helpers.
 20. **Anti-reward-hacking and verifier integrity.** Reject test skips (`@pytest.mark.skip`, `test.skip(`, `it.skip(`, `[Fact(Skip=...)]`), linter/warning suppressions (`# noqa`, `// eslint-disable`, `#pragma warning disable`, `// @ts-ignore`), and arbitrary sleeps (`time.sleep(`, `Task.Delay(`) added to force green builds. Fix the defect, never silence the oracle.
 
+### UI and Product Craft
+
+21. **Generic AI UI slop and placeholder craft.** Reject default AI clichés (generic `Sparkles`/star icons, unearned purple/indigo gradients, buzzword hero copy, cookie-cutter 3-card grids, copied competitor feature names, unstyled loading/error/empty states, or mobile viewport overflow); compose host-native design skills when available and verify rendered Desktop + Mobile viewports.
+
 ## Diataxis mode rule
 
 - One document, one mode: keep `tutorial`, `how-to`, `reference`, and `explanation` separate when pruning or rewriting docs.
