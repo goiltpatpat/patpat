@@ -119,7 +119,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"\b(?:ui|ux|frontend|layout|css|dom|responsive|mobile|browser|rendered|visual|design\s+guide)\b",
             re.IGNORECASE,
         ),
-        "Signal[ui]: verify live rendered UI in a real browser (unit tests alone are proxy, not proof).",
+        "Signal[ui]: verify live rendered UI in a real browser (Desktop + Mobile viewports, zero console/network/layout regressions); build/unit tests alone are proxy, not proof.",
     ),
     (
         "delivery",
@@ -130,6 +130,44 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
         'Signal[delivery]: require fresh real-surface verify + independent review (patpat-review) before commit/deploy; merge needs explicit "land"/"merge".',
     ),
 )
+MULTI_FILE_REVIEW_THRESHOLD = 4
+DIFF_LINES_REVIEW_THRESHOLD = 250
+SENSITIVE_REVIEW_PATH = re.compile(
+    r"(?:^|/)(?:[^/]*(?:auth|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
+    re.IGNORECASE,
+)
+UI_FILE_EXTENSIONS = frozenset(
+    {
+        ".astro",
+        ".cshtml",
+        ".css",
+        ".ejs",
+        ".erb",
+        ".hbs",
+        ".htm",
+        ".html",
+        ".jinja",
+        ".jinja2",
+        ".jsx",
+        ".less",
+        ".njk",
+        ".pug",
+        ".razor",
+        ".sass",
+        ".scss",
+        ".svelte",
+        ".tsx",
+        ".twig",
+        ".vue",
+    }
+)
+WORKSPACE_SIGNAL_TEXTS: dict[str, str] = {
+    "review": (
+        "Signal[review]: 4+ files, 250+ lines, or sensitive boundary changed; run cold-context review "
+        "(patpat-review / patpat-reviewer) after fresh verify before reporting."
+    ),
+}
+SIGNAL_PRIORITY: tuple[str, ...] = ("delivery", "review", "ui", "debug", "perf")
 PLUGIN_DATA_ENV_KEYS = ("PLUGIN_DATA", "GROK_PLUGIN_DATA", "CLAUDE_PLUGIN_DATA")
 
 
@@ -184,7 +222,10 @@ def compose_sticky_context(
         parts.append(CIRCUIT_BREAKER_CONTEXT)
     if signals:
         signal_map = {name: text for name, _, text in TURN_SIGNAL_PATTERNS}
-        for name in signals:
+        signal_map.update(WORKSPACE_SIGNAL_TEXTS)
+        rank = {name: i for i, name in enumerate(SIGNAL_PRIORITY)}
+        ordered_signals = sorted(dict.fromkeys(signals), key=lambda name: rank.get(name, len(rank)))
+        for name in ordered_signals:
             delta = signal_map.get(name)
             if delta:
                 parts.append(delta)
@@ -748,13 +789,66 @@ def _current_fix_turns(current: dict[str, Any] | None) -> int:
     return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
-def _workspace_dirty_signature(cwd: object) -> str | None:
-    """Return a content-sensitive hash of uncommitted git dirty-tree state, or None when clean/non-git."""
+def _parse_porcelain_paths(porcelain: str) -> tuple[str, ...]:
+    """Extract normalized changed file paths from `git status --porcelain` output."""
+    paths: list[str] = []
+    for raw_line in porcelain.splitlines():
+        if len(raw_line) < 4:
+            continue
+        entry = raw_line[3:].strip()
+        if " -> " in entry:
+            entry = entry.split(" -> ", 1)[1].strip()
+        if len(entry) >= 2 and entry[0] == '"' and entry[-1] == '"':
+            entry = entry[1:-1]
+        if entry:
+            paths.append(entry.replace("\\", "/"))
+    return tuple(paths)
+
+
+def _count_diff_changed_lines(diff_text: str) -> int:
+    """Count added/removed content lines in unified `git diff` output, excluding file headers."""
+    count = 0
+    for line in diff_text.splitlines():
+        if line.startswith(("+++", "---", "@@")):
+            continue
+        if line.startswith(("+", "-")):
+            count += 1
+    return count
+
+
+def classify_workspace_signals(
+    changed_files: tuple[str, ...],
+    changed_lines: int = 0,
+) -> tuple[str, ...]:
+    """Derive language-agnostic workspace signals from dirty git file paths and diff size."""
+    signals: list[str] = []
+    if any(Path(path).suffix.lower() in UI_FILE_EXTENSIONS for path in changed_files):
+        signals.append("ui")
+    if (
+        len(changed_files) >= MULTI_FILE_REVIEW_THRESHOLD
+        or changed_lines >= DIFF_LINES_REVIEW_THRESHOLD
+        or any(SENSITIVE_REVIEW_PATH.search(path) for path in changed_files)
+    ):
+        signals.append("review")
+    return tuple(signals)
+
+
+def _merge_signals(*groups: tuple[str, ...]) -> tuple[str, ...]:
+    merged: list[str] = []
+    for group in groups:
+        for name in group:
+            if name not in merged:
+                merged.append(name)
+    return tuple(merged)
+
+
+def _inspect_workspace_dirty_state(cwd: object) -> tuple[str | None, tuple[str, ...], int]:
+    """Return (dirty_signature, changed_files, changed_lines) from git status/diff, or (None, (), 0)."""
     if not isinstance(cwd, str) or not cwd:
-        return None
+        return None, (), 0
     root = Path(cwd)
     if not (root / ".git").exists():
-        return None
+        return None, (), 0
     try:
         status_proc = subprocess.run(
             ["git", "status", "--porcelain"],
@@ -762,15 +856,18 @@ def _workspace_dirty_signature(cwd: object) -> str | None:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=0.3,
         )
     except (subprocess.SubprocessError, OSError):
-        return None
+        return None, (), 0
     if status_proc.returncode != 0:
-        return None
-    porcelain = status_proc.stdout.strip()
-    if not porcelain:
-        return None
+        return None, (), 0
+    if not status_proc.stdout.strip():
+        return None, (), 0
+    porcelain = status_proc.stdout.rstrip("\r\n")
+    changed_files = _parse_porcelain_paths(porcelain)
     try:
         diff_proc = subprocess.run(
             ["git", "diff", "HEAD"],
@@ -778,12 +875,21 @@ def _workspace_dirty_signature(cwd: object) -> str | None:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=0.3,
         )
         diff_text = diff_proc.stdout if diff_proc.returncode == 0 else ""
     except (subprocess.SubprocessError, OSError):
         diff_text = ""
-    return hash_value(f"{porcelain}\n--\n{diff_text}")
+    changed_lines = _count_diff_changed_lines(diff_text)
+    return hash_value(f"{porcelain}\n--\n{diff_text}"), changed_files, changed_lines
+
+
+def _workspace_dirty_signature(cwd: object) -> str | None:
+    """Return a content-sensitive hash of uncommitted git dirty-tree state, or None when clean/non-git."""
+    dirty_sig, _, _ = _inspect_workspace_dirty_state(cwd)
+    return dirty_sig
 
 
 def _next_fix_turns(
@@ -946,7 +1052,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     consecutive_fix_turns=_current_fix_turns(current),
                 )
             return None
-        dirty_sig = _workspace_dirty_signature(cwd)
+        dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
+        merged_signals = _merge_signals(turn_signals, classify_workspace_signals(changed_files, changed_lines))
         next_fix_turns = (
             _current_fix_turns(current)
             if same_prompt
@@ -967,8 +1074,9 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         )
         if compacted:
             return context_output(event, STICKY_CONTEXT)
-        return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
-    dirty_sig = _workspace_dirty_signature(cwd)
+        return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, merged_signals, next_fix_turns))
+    dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
+    merged_signals = _merge_signals(turn_signals, classify_workspace_signals(changed_files, changed_lines))
     next_fix_turns = _next_fix_turns(current, turn_signals, dirty_sig)
     _refresh_state(
         targets,
@@ -981,7 +1089,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         consecutive_fix_turns=next_fix_turns,
         last_dirty_signature=dirty_sig,
     )
-    return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, turn_signals, next_fix_turns))
+    return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, merged_signals, next_fix_turns))
 
 
 def run_self_test() -> None:

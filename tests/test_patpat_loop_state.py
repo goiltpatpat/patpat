@@ -972,6 +972,75 @@ def run_self_test(hook: Any | None = None) -> None:
             raise AssertionError(f"circuit breaker fired too early on churn turn 1: {churn_t1!r}")
         if not churn_t2 or "CIRCUIT BREAKER" not in str(churn_t2.get("additional_context", "")):
             raise AssertionError(f"language-agnostic dirty-tree churn did not trigger circuit breaker: {churn_t2!r}")
+
+        # Language-agnostic workspace-diff signals: UI files -> Signal[ui], 4+ files -> Signal[review]
+        parsed_paths = m._parse_porcelain_paths(' M src/a.py\nR  old.txt -> "src/my view.tsx"\n?? styles\\main.css\n')
+        if parsed_paths != ("src/a.py", "src/my view.tsx", "styles/main.css"):
+            raise AssertionError(f"unexpected porcelain path parsing: {parsed_paths!r}")
+        if m.classify_workspace_signals(("src/a.py", "src/b.py", "src/c.py")) != ():
+            raise AssertionError("3 non-UI files should not trigger workspace signals")
+        if m.classify_workspace_signals(("src/a.py", "src/b.py", "src/c.py", "src/d.py")) != ("review",):
+            raise AssertionError("4 non-UI files should trigger only review signal")
+        if m.classify_workspace_signals(("src/Card.tsx",)) != ("ui",):
+            raise AssertionError("1 UI file should trigger only ui signal")
+        if m.classify_workspace_signals(("views/home.erb",)) != ("ui",):
+            raise AssertionError("SSR template should trigger ui signal")
+        if m.classify_workspace_signals(("src/auth/login.py",)) != ("review",):
+            raise AssertionError("sensitive auth path should trigger review signal")
+        if m.classify_workspace_signals(("src/a.py",), changed_lines=250) != ("review",):
+            raise AssertionError("250+ changed lines should trigger review signal")
+        if m.classify_workspace_signals(("a.py", "b.py", "c.py", "styles.css")) != ("ui", "review"):
+            raise AssertionError("4 files including CSS should trigger both ui and review signals")
+        # Priority ordering: review & delivery survive under MAX_CONTEXT_CHARS even with circuit breaker + all signals
+        prioritized = m.compose_sticky_context(
+            m.STICKY_CONTEXT_COMPACT,
+            ("debug", "perf", "ui", "review", "delivery"),
+            consecutive_fix_turns=2,
+        )
+        if "Signal[delivery]:" not in prioritized or "Signal[review]:" not in prioritized:
+            raise AssertionError(f"priority ordering dropped delivery/review under cap: {prioritized!r}")
+        if len(prioritized) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"prioritized context exceeded MAX_CONTEXT_CHARS: {len(prioritized)}")
+
+        ws_repo = Path(plugin_data).parent / "ws-signal-repo"
+        ws_repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=ws_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.invalid"], cwd=ws_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=ws_repo, check=True, capture_output=True)
+        for fname in ("a.css", "b.py", "c.py", "x"):
+            (ws_repo / fname).write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=ws_repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=ws_repo, check=True, capture_output=True)
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "ws-sig", "cwd": str(ws_repo), "prompt": "/patpat เริ่มงาน"},
+            plugin_data=plugin_data,
+            now_ms=510_000,
+        )
+        # 1 unstaged 1-char-stem UI file (` M a.css`) + pure Thai prompt -> Signal[ui], no Signal[review]
+        (ws_repo / "a.css").write_text("body { color: red; }\n", encoding="utf-8")
+        ws_ui_only = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "ws-sig", "cwd": str(ws_repo), "prompt": "ทำต่อได้เลยครับ"},
+            plugin_data=plugin_data,
+            now_ms=511_000,
+        )
+        ws_ui_ctx = str((ws_ui_only or {}).get("additional_context", ""))
+        if "Signal[ui]:" not in ws_ui_ctx or "Desktop + Mobile" not in ws_ui_ctx or "Signal[review]:" in ws_ui_ctx:
+            raise AssertionError(f"dirty 1-char-stem UI file did not emit expected ui-only signal: {ws_ui_ctx!r}")
+        if len(ws_ui_ctx) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"sticky context exceeded MAX_CONTEXT_CHARS: {len(ws_ui_ctx)}")
+        # 4 files changed (including 1-char filename `x` and `a.css`) + pure Thai prompt -> both Signal[ui] and Signal[review]
+        for fname in ("b.py", "c.py", "x"):
+            (ws_repo / fname).write_text("v2\n", encoding="utf-8")
+        ws_both = m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "ws-sig", "cwd": str(ws_repo), "prompt": "เก็บงานให้เรียบร้อย"},
+            plugin_data=plugin_data,
+            now_ms=512_000,
+        )
+        ws_both_ctx = str((ws_both or {}).get("additional_context", ""))
+        if "Signal[ui]:" not in ws_both_ctx or "Signal[review]:" not in ws_both_ctx:
+            raise AssertionError(f"4+ dirty files with 1-char filename & CSS did not emit both ui and review signals: {ws_both_ctx!r}")
+        if len(ws_both_ctx) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"combined sticky context exceeded MAX_CONTEXT_CHARS: {len(ws_both_ctx)}")
     print("Patpat loop sticky-hook self-test passed.")
 
 
