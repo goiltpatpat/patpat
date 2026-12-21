@@ -38,23 +38,37 @@ _POLITE_PREFIX = (
     r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)|"
     r"(?:let'?s|go\s+ahead\s+and)\s+)*"
 )
+_LEADING_MENTIONS = r"(?:@\[[^\]]+\][ \t]*)*"
 _PATPAT_TOKEN = r"(?:/|\$)(?:patpat:)?patpat(?:-loop)?"
+_DISABLE_SUBCOMMANDS = r"(?:off|stop|disab?le|disble|disbale|diable|deactivate|exit)(?=$|[\s.,!?;:])"
 DIRECT_ACTIVATION = re.compile(
-    rf"^\s*{_POLITE_PREFIX}"
+    rf"^\s*{_LEADING_MENTIONS}{_POLITE_PREFIX}"
     rf"{_PATPAT_TOKEN}"
+    rf"(?!\s+{_DISABLE_SUBCOMMANDS})"
     r"(?:[.!?]*\s*$|\s+(?!(?:do\s+not|don't|dont|never|not|without\s+(?:activating|enabling|using|turning\s+on))\b)\S)",
     re.IGNORECASE,
 )
+_LINE_START_ACTIVATION = re.compile(
+    rf"(?:^|\r?\n)[ \t]*{_PATPAT_TOKEN}"
+    rf"(?!\s+{_DISABLE_SUBCOMMANDS})"
+    r"(?:[.!?]*[ \t]*(?:\r?\n|$)|[ \t]+(?!(?:do\s+not|don't|dont|never|not|without\s+(?:activating|enabling|using|turning\s+on))\b)\S)",
+    re.IGNORECASE,
+)
+_FENCED_CODE_BLOCK = re.compile(r"(?P<fence>```|~~~).*?(?:(?P=fence)|$)", re.DOTALL)
+_LINE_START_DISABLE = re.compile(
+    rf"(?:^|\r?\n)[ \t]*{_PATPAT_TOKEN}\s+{_DISABLE_SUBCOMMANDS}",
+    re.IGNORECASE,
+)
 USE_ACTIVATION = re.compile(
-    rf"^\s*{_POLITE_PREFIX}"
+    rf"^\s*{_LEADING_MENTIONS}{_POLITE_PREFIX}"
     r"use\s+(?:(?:/|\$)?(?:patpat:)?patpat(?:-loop)?)\s+(?:to|for)\s+"
     r"(?!(?:not|never|avoid|without|docs?|document|documentation|examples?|quote)\b)\S",
     re.IGNORECASE,
 )
 DISABLE = re.compile(
-    rf"^\s*{_POLITE_PREFIX}"
+    rf"^\s*{_LEADING_MENTIONS}{_POLITE_PREFIX}"
     r"(?:"
-    rf"{_PATPAT_TOKEN}\s+(?:off|stop|disab?le|disble|disbale|diable|deactivate|exit)(?=$|[\s.,!?;:])"
+    rf"{_PATPAT_TOKEN}\s+{_DISABLE_SUBCOMMANDS}"
     r"|"
     r"(?:(?:disab?le|disble|disbale|diable|deactivate|exit)\s+|"
     r"leave\s+(?!(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?\s+(?:active|on|enabled|alone|running|in\s+place)\b)|"
@@ -82,14 +96,14 @@ STICKY_CONTEXT = (
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language; "
     "load unread specialists). Elevate lay asks to repo symbols, domain/craft/eval terms, first-principles & criteria; "
-    "Proof before edit; verify real surface (UI: browser); after 2+ fix/perf turns, diff & falsify/reset; "
+    "Proof before edit; verify real surface (UI: browser); after 2+ debug/churn turns, diff & falsify/reset; "
     "design-gate deps/auth/schema/contracts/CI; review schema/migration & cross-cutting; no implicit deploy; "
     'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
 )
 MAX_CONTEXT_CHARS = 1200
 CIRCUIT_BREAKER_THRESHOLD = 2
 CIRCUIT_BREAKER_CONTEXT = (
-    "CIRCUIT BREAKER (2+ consecutive fix/perf turns): STOP patching symptoms. "
+    "CIRCUIT BREAKER (2+ consecutive debug/churn turns): STOP patching symptoms. "
     "Diff your recent commits first, falsify your premise, verify on the live surface, "
     "and run independent review (patpat-review) before any commit/deploy."
 )
@@ -124,7 +138,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "delivery",
         re.compile(
-            r"(?:\b(?:commit|push|deploy|redeploy|restart\s+(?:prod|production|staging|live|service)|production|staging|preview|publish|release|pull\s+request|merge|land)\b|https?://)",
+            r"\b(?:commit|push|deploy|redeploy|restart\s+(?:prod|production|staging|live|service)|production|staging|preview|publish|release|pull\s+request|merge|land)\b",
             re.IGNORECASE,
         ),
         'Signal[delivery]: require fresh real-surface verify + independent review (patpat-review) before commit/deploy; merge needs explicit "land"/"merge".',
@@ -217,6 +231,18 @@ def classify_prompt(prompt: object) -> str:
         return "disable"
     if DIRECT_ACTIVATION.match(prompt) or USE_ACTIVATION.match(prompt):
         return "activate"
+    # Allow standalone `/patpat` or `/patpat off` on its own line (e.g. Antigravity `@[conversation:"..."] ...\n/patpat ...`)
+    # outside fenced code blocks (` ``` ` / `~~~`), unless immediately introduced by a colon line like `Example:\n/patpat ...`.
+    if "\n" in prompt:
+        unfenced = _FENCED_CODE_BLOCK.sub("", prompt)
+        for match in _LINE_START_DISABLE.finditer(unfenced):
+            prev_line = unfenced[: match.start()].rstrip(" \t\r\n") if match.start() > 0 else ""
+            if not prev_line.endswith(":"):
+                return "disable"
+        for match in _LINE_START_ACTIVATION.finditer(unfenced):
+            prev_line = unfenced[: match.start()].rstrip(" \t\r\n") if match.start() > 0 else ""
+            if not prev_line.endswith(":"):
+                return "activate"
     return "inactive"
 
 
@@ -990,10 +1016,10 @@ def _next_fix_turns(
     signals: tuple[str, ...],
     dirty_sig: str | None = None,
 ) -> int:
-    if "debug" in signals or "perf" in signals:
-        return _current_fix_turns(current) + 1
     prev_sig = current.get("lastDirtySignature") if current else None
     if dirty_sig is not None and isinstance(prev_sig, str) and dirty_sig != prev_sig:
+        return _current_fix_turns(current) + 1
+    if "debug" in signals:
         return _current_fix_turns(current) + 1
     return 0
 
@@ -1110,8 +1136,9 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         repeat_file_counts=_current_repeat_file_counts(current),
                     )
                 return None
-        init_fix_turns = 1 if ("debug" in turn_signals or "perf" in turn_signals) else 0
+        init_fix_turns = 1 if "debug" in turn_signals else 0
         dirty_sig = _workspace_dirty_signature(cwd)
+        preserved_repeat_counts = _current_repeat_file_counts(current) if current else {}
         _refresh_state(
             targets,
             fingerprint,
@@ -1124,6 +1151,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             last_initial_num_steps=init_steps,
             consecutive_fix_turns=init_fix_turns,
             last_dirty_signature=dirty_sig,
+            repeat_file_counts=preserved_repeat_counts,
         )
         return context_output(
             event,
@@ -1138,7 +1166,8 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
         prev_steps = current.get("lastInitialNumSteps")
         compacted = isinstance(init_steps, int) and isinstance(prev_steps, int) and init_steps < prev_steps
         same_prompt = prompt_hash is not None and current.get("lastPromptHash") == prompt_hash
-        if not compacted and same_prompt:
+        empty_prompt = not isinstance(prompt_text, str) or not prompt_text.strip()
+        if not compacted and (same_prompt or empty_prompt):
             if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
                 _refresh_state(
                     targets,
@@ -1148,13 +1177,30 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                     _monotonic_now_ms(current, now_ms),
                     persisted_event,
                     str(current.get("createdAt")),
-                    last_prompt_hash=prompt_hash,
+                    last_prompt_hash=current.get("lastPromptHash") if empty_prompt else prompt_hash,
                     last_initial_num_steps=init_steps,
                     consecutive_fix_turns=_current_fix_turns(current),
                     last_dirty_signature=_current_dirty_signature(current),
                     repeat_file_counts=_current_repeat_file_counts(current),
                 )
             return None
+        if empty_prompt:
+            # Post-compaction recovery on an empty wakeup: preserve lastPromptHash and skip churn updates.
+            _refresh_state(
+                targets,
+                fingerprint,
+                binding,
+                str(current["activationId"]),
+                _monotonic_now_ms(current, now_ms),
+                persisted_event,
+                str(current.get("createdAt")),
+                last_prompt_hash=current.get("lastPromptHash"),
+                last_initial_num_steps=init_steps,
+                consecutive_fix_turns=_current_fix_turns(current),
+                last_dirty_signature=_current_dirty_signature(current),
+                repeat_file_counts=_current_repeat_file_counts(current),
+            )
+            return context_output(event, STICKY_CONTEXT)
         dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
         next_fix_turns = (
             _current_fix_turns(current)
@@ -1313,12 +1359,16 @@ def main(argv: list[str] | None = None) -> int:
         run_self_test()
         return 0
     if args.clear:
+        resolved_data = args.plugin_data if args.plugin_data is not None else resolve_plugin_data()
         cleared = clear_sticky_state(
             plugin_data=args.plugin_data,
             session_id=args.session_id,
             cwd=args.cwd,
         )
-        json.dump({"cleared": cleared}, sys.stdout)
+        result: dict[str, Any] = {"cleared": cleared}
+        if not isinstance(resolved_data, str) or not resolved_data:
+            result["reason"] = "no_plugin_data_env"
+        json.dump(result, sys.stdout)
         sys.stdout.write("\n")
         return 0
     antigravity_mode = args.format == "antigravity"

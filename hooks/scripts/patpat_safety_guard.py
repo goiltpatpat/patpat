@@ -154,9 +154,25 @@ _SAFE_READONLY_PYTHON_MODULES = frozenset(
         "pprint",
         "re",
         "statistics",
+        "sys",
         "textwrap",
         "time",
         "urllib.parse",
+    }
+)
+_SAFE_SYS_ATTRS = frozenset(
+    {
+        "argv",
+        "byteorder",
+        "executable",
+        "maxsize",
+        "maxunicode",
+        "platform",
+        "stderr",
+        "stdin",
+        "stdout",
+        "version",
+        "version_info",
     }
 )
 _INTROSPECTION_PYTHON_ATTRS = frozenset(
@@ -268,7 +284,6 @@ _MUTATING_PYTHON_ATTRS = frozenset(
     {
         "chmod",
         "chown",
-        "copy",
         "copy2",
         "copy_file_range",
         "copy_into",
@@ -704,58 +719,72 @@ def _is_bundled_plugin_python_script(argv: list[str]) -> bool:
     )
 
 
-def _is_readonly_python_source(code: str) -> bool:
-    """Fail-closed AST check proving an inline `python -c` snippet performs only read-only inspection."""
+def _check_readonly_python_source(code: str) -> tuple[bool, str]:
+    """Fail-closed AST check proving Python source performs only read-only inspection.
+
+    Returns (is_safe, reason) where reason distinguishes syntax errors from disallowed constructs.
+    """
     import ast
 
     try:
         tree = ast.parse(code)
-    except (SyntaxError, ValueError, RecursionError):
-        return False
+    except SyntaxError as exc:
+        return False, f"syntax_error: line {exc.lineno}: {exc.msg}"
+    except (ValueError, RecursionError) as exc:
+        return False, f"parse_error: {type(exc).__name__}"
 
     os_aliases: set[str] = {"os", "posix", "nt"}
+    sys_aliases: set[str] = {"sys"}
     pathlib_aliases: set[str] = {"pathlib"}
     path_class_aliases: set[str] = set(_PATHLIB_CLASSES)
 
     # Pass 1: validate imports and collect module/class aliases before checking uses.
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef):
-            return False
+            return False, "disallowed_class_def"
         if isinstance(node, ast.Import):
             for alias in node.names:
                 mod = alias.name
                 if mod not in _SAFE_READONLY_PYTHON_MODULES:
-                    return False
+                    return False, f"disallowed_import: {mod}"
                 bound = alias.asname or mod
                 if mod == "os":
                     os_aliases.add(bound)
+                elif mod == "sys":
+                    sys_aliases.add(bound)
                 elif mod == "pathlib":
                     pathlib_aliases.add(bound)
         elif isinstance(node, ast.ImportFrom):
             if node.level and node.level > 0:
-                return False
+                return False, "disallowed_relative_import"
             mod = node.module or ""
             if mod not in _SAFE_READONLY_PYTHON_MODULES:
-                return False
+                return False, f"disallowed_import: {mod}"
             for alias in node.names:
                 if alias.name == "*" or alias.name.startswith("_"):
-                    return False
+                    return False, f"disallowed_import_attr: {mod}.{alias.name}"
                 if alias.name in _FORBIDDEN_MODULE_ATTRS or alias.name in _FORBIDDEN_PYTHON_CALLS:
-                    return False
+                    return False, f"disallowed_import_attr: {mod}.{alias.name}"
+                if mod == "sys":
+                    if alias.name not in _SAFE_SYS_ATTRS:
+                        return False, f"disallowed_sys_attr: {alias.name}"
+                    continue
                 bound = alias.asname or alias.name
                 if mod == "os" and alias.name not in _SAFE_OS_ATTRS:
-                    return False
+                    return False, f"disallowed_os_attr: {alias.name}"
                 if mod == "pathlib":
                     if alias.name not in _PATHLIB_CLASSES:
-                        return False
+                        return False, f"disallowed_pathlib_attr: {alias.name}"
                     path_class_aliases.add(bound)
 
-    # Pass 2: record exact AST positions where `open`, `os`, `pathlib`, `Path`, and `.replace` are permitted.
+    # Pass 2: record exact AST positions where `open`, `os`, `sys`, `pathlib`, `Path`, `.replace`, and `.copy` are permitted.
     open_call_funcs: set[int] = set()
     path_ctor_funcs: set[int] = set()
     os_attr_receivers: set[int] = set()
+    sys_attr_receivers: set[int] = set()
     pathlib_attr_receivers: set[int] = set()
     replace_call_funcs: set[int] = set()
+    copy_call_funcs: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
@@ -766,6 +795,8 @@ def _is_readonly_python_source(code: str) -> bool:
             elif isinstance(node.func, ast.Attribute):
                 if node.func.attr == "replace":
                     replace_call_funcs.add(id(node.func))
+                elif node.func.attr == "copy":
+                    copy_call_funcs.add(id(node.func))
                 elif (
                     node.func.attr in _PATHLIB_CLASSES
                     and isinstance(node.func.value, ast.Name)
@@ -776,6 +807,8 @@ def _is_readonly_python_source(code: str) -> bool:
             if isinstance(node.value, ast.Name):
                 if node.value.id in os_aliases and node.attr in _SAFE_OS_ATTRS:
                     os_attr_receivers.add(id(node.value))
+                if node.value.id in sys_aliases and node.attr in _SAFE_SYS_ATTRS:
+                    sys_attr_receivers.add(id(node.value))
                 if node.value.id in pathlib_aliases and node.attr in _PATHLIB_CLASSES:
                     pathlib_attr_receivers.add(id(node.value))
 
@@ -783,15 +816,17 @@ def _is_readonly_python_source(code: str) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
             if node.id in _FORBIDDEN_PYTHON_CALLS:
-                return False
+                return False, f"disallowed_name: {node.id}"
             if node.id == "open" and id(node) not in open_call_funcs:
-                return False
+                return False, "disallowed_open_ref"
             if node.id in os_aliases and id(node) not in os_attr_receivers:
-                return False
+                return False, "disallowed_os_ref"
+            if node.id in sys_aliases and id(node) not in sys_attr_receivers:
+                return False, "disallowed_sys_ref"
             if node.id in pathlib_aliases and id(node) not in pathlib_attr_receivers:
-                return False
+                return False, "disallowed_pathlib_ref"
             if node.id in path_class_aliases and id(node) not in path_ctor_funcs:
-                return False
+                return False, "disallowed_path_ref"
         elif isinstance(node, ast.Attribute):
             if (
                 node.attr.startswith("_")
@@ -800,69 +835,163 @@ def _is_readonly_python_source(code: str) -> bool:
                 or node.attr in _FORBIDDEN_MODULE_ATTRS
                 or node.attr in _FORBIDDEN_PYTHON_CALLS
             ):
-                return False
+                return False, f"disallowed_attr: {node.attr}"
             if isinstance(node.value, ast.Name) and node.value.id in os_aliases and node.attr not in _SAFE_OS_ATTRS:
-                return False
+                return False, f"disallowed_os_attr: {node.attr}"
+            if isinstance(node.value, ast.Name) and node.value.id in sys_aliases and node.attr not in _SAFE_SYS_ATTRS:
+                return False, f"disallowed_sys_attr: {node.attr}"
             if (
                 isinstance(node.value, ast.Name)
                 and node.value.id in pathlib_aliases
                 and (node.attr not in _PATHLIB_CLASSES or id(node) not in path_ctor_funcs)
             ):
-                return False
+                return False, f"disallowed_pathlib_attr: {node.attr}"
             if node.attr == "replace" and id(node) not in replace_call_funcs:
-                return False
+                return False, "disallowed_replace_ref"
+            if node.attr == "copy" and id(node) not in copy_call_funcs:
+                return False, "disallowed_copy_ref"
         elif isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, (ast.Call, ast.Subscript)):
-                return False
+                return False, "disallowed_dynamic_call"
             if isinstance(func, ast.Name):
                 if func.id in _FORBIDDEN_PYTHON_CALLS or func.id in _MUTATING_PYTHON_ATTRS - {"open"}:
-                    return False
+                    return False, f"disallowed_call: {func.id}"
                 if func.id == "open":
                     if len(node.args) > 7 or any(isinstance(arg, ast.Starred) for arg in node.args):
-                        return False
+                        return False, "disallowed_open_args"
                     mode_node: ast.AST | None = None
                     if len(node.args) >= 2:
                         mode_node = node.args[1]
                     for kw in node.keywords:
                         if kw.arg is None or kw.arg == "opener":
-                            return False
+                            return False, "disallowed_open_kwarg"
                         if kw.arg == "mode":
                             if mode_node is not None:
-                                return False
+                                return False, "disallowed_open_mode"
                             mode_node = kw.value
                     if mode_node is not None:
                         if not isinstance(mode_node, ast.Constant) or not isinstance(mode_node.value, str):
-                            return False
+                            return False, "disallowed_open_mode"
                         if mode_node.value not in _READONLY_OPEN_MODES:
-                            return False
+                            return False, f"write_open_mode: {mode_node.value}"
             elif isinstance(func, ast.Attribute):
                 attr = func.attr
                 if attr in _MUTATING_PYTHON_ATTRS:
-                    return False
+                    return False, f"mutating_call: {attr}"
                 if attr == "replace":
                     # Only allow str.replace(old, new[, count]) — 2-3 positional args, no starred/kwargs,
                     # and never on os/pathlib/Path receivers (enforced above).
                     if len(node.args) not in (2, 3) or node.keywords:
-                        return False
+                        return False, "disallowed_replace_call"
                     if any(isinstance(arg, ast.Starred) for arg in node.args):
-                        return False
-    return True
+                        return False, "disallowed_replace_call"
+                elif attr == "copy":
+                    # Only allow 0-arg in-memory .copy() (dict/list/set); Path.copy(target) and shutil.copy(src, dst) require args.
+                    if node.args or node.keywords:
+                        return False, "disallowed_copy_call"
+    return True, ""
 
 
-def _is_readonly_inline_python(argv: list[str]) -> bool:
-    """Allow `python -c <code>` when only `<code>` mentions a plugin cache path and AST proves read-only."""
+def _is_readonly_python_source(code: str) -> bool:
+    """Fail-closed AST check proving an inline `python -c` snippet performs only read-only inspection."""
+    return _check_readonly_python_source(code)[0]
+
+
+_SINGLE_HEREDOC_HEAD = re.compile(
+    r"""(?P<op><<-?)[ \t]*(?:(?P<sq>'[^'\r\n]+')|(?P<dq>"[A-Za-z0-9_-]+")|(?P<bs>\\[A-Za-z0-9_-]+))(?=[ \t]*[\r\n])"""
+)
+
+
+def _is_stdin_only_python_argv(argv: list[str]) -> bool:
+    """Return True only when `python` executes stdin (optional `-`, no `-c`/`-m`/script path) before `<<`."""
     if not argv or not _is_python_executable(_executable_name(argv[0])):
         return False
+    seen_stdin_dash = False
+    idx = 1
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok == "<<":
+            return True
+        if tok in ("<", "<<<"):
+            return False
+        if tok == "-":
+            if seen_stdin_dash:
+                return False
+            seen_stdin_dash = True
+            idx += 1
+            continue
+        if tok in ("-c", "-m") or (
+            tok.startswith("-") and not tok.startswith("--") and ("c" in tok[1:] or "m" in tok[1:])
+        ):
+            return False
+        if tok in PYTHON_VALUE_FLAGS:
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        # Any script path before `<<` means python does NOT execute the heredoc body.
+        return False
+    return False
+
+
+def _extract_python_heredoc_source(argv: list[str], raw_command: str) -> str | None:
+    """Fail-closed extraction of a single quoted POSIX heredoc body for stdin-only `python`.
+
+    Requires:
+    - stdin-only python argv (no `-c`, `-m`, or script path; no other `<`/`<<<` redirection)
+    - exactly one `<<` operator in `raw_command` (prevents decoy/multi-heredoc masking)
+    - quoted delimiter (`'EOF'`, `"EOF"`, or `\\EOF`) so bash performs zero `$(...)`/backtick expansion
+    - exact POSIX closing line (`EOF` for `<<`; `\\t*EOF` only for `<<-`; never spaces or trailing ws)
+    """
+    if not raw_command or not _is_stdin_only_python_argv(argv):
+        return None
+    if argv.count("<<") != 1 or raw_command.count("<<") != 1:
+        return None
+    if any(tok in ("<", "<<<") for tok in argv):
+        return None
+    head_match = _SINGLE_HEREDOC_HEAD.search(raw_command)
+    if not head_match:
+        return None
+    op = head_match.group("op")
+    quoted = head_match.group("sq") or head_match.group("dq") or head_match.group("bs")
+    if not quoted:
+        return None
+    delim = quoted[1:-1] if quoted[0] in ("'", '"') else quoted[1:]
+    if not delim:
+        return None
+    # Verify the line ends cleanly (no extra redirections/commands hiding on the same line after delimiter).
+    after_head = raw_command[head_match.end() :]
+    nl_pos = after_head.find("\n")
+    if nl_pos == -1:
+        return None
+    body_start = head_match.end() + nl_pos + 1
+    body_region = raw_command[body_start:]
+    indent_prefix = r"\t*" if op == "<<-" else ""
+    close_pat = re.compile(rf"^{indent_prefix}{re.escape(delim)}\r?$", re.MULTILINE)
+    close_match = close_pat.search(body_region)
+    if not close_match:
+        return None
+    body = body_region[: close_match.start()]
+    if op == "<<-" and body:
+        body = "\n".join(line.lstrip("\t") for line in body.splitlines())
+    return body
+
+
+def _inspect_inline_python(argv: list[str]) -> tuple[bool, str]:
+    """Check `python -c <code>`; returns (is_readonly, reason) where reason='' when not `-c`."""
+    if not argv or not _is_python_executable(_executable_name(argv[0])):
+        return False, ""
     code_idx: int | None = None
     idx = 1
     while idx < len(argv):
         tok = argv[idx]
         if tok == "--":
-            return False
+            return False, ""
         if tok == "-c":
             if idx + 1 >= len(argv):
-                return False
+                return False, ""
             code_idx = idx + 1
             break
         if tok.startswith("-c") and len(tok) > 2:
@@ -872,7 +1001,7 @@ def _is_readonly_inline_python(argv: list[str]) -> bool:
             c_pos = tok.find("c")
             if c_pos == len(tok) - 1:
                 if idx + 1 >= len(argv):
-                    return False
+                    return False, ""
                 code_idx = idx + 1
             else:
                 code_idx = idx
@@ -883,16 +1012,21 @@ def _is_readonly_inline_python(argv: list[str]) -> bool:
         if tok.startswith("-"):
             idx += 1
             continue
-        return False
+        return False, ""
     if code_idx is None:
-        return False
+        return False, ""
     if any(is_plugin_cache_path(tok) for i, tok in enumerate(argv[1:], start=1) if i != code_idx):
-        return False
+        return False, "cache_path_arg"
     code = argv[code_idx]
     if code_idx == idx:
         c_pos = code.find("c")
         code = code[c_pos + 1 :]
-    return _is_readonly_python_source(code)
+    return _check_readonly_python_source(code)
+
+
+def _is_readonly_inline_python(argv: list[str]) -> bool:
+    """Allow `python -c <code>` when only `<code>` mentions a plugin cache path and AST proves read-only."""
+    return _inspect_inline_python(argv)[0]
 
 
 def _check_bash_plugin_cache_write(argv: list[str], raw_command: str = "") -> str | None:
@@ -918,14 +1052,52 @@ def _check_bash_plugin_cache_write(argv: list[str], raw_command: str = "") -> st
     if not is_write_exe:
         return None
     if "<<" in argv and raw_command and PLUGIN_CACHE_PATH.search(raw_command.replace("\\", "/").lower()):
+        if _is_stdin_only_python_argv(argv):
+            heredoc_body = _extract_python_heredoc_source(argv, raw_command)
+            if heredoc_body is not None:
+                is_ro, ro_reason = _check_readonly_python_source(heredoc_body)
+                if is_ro:
+                    if not any(is_plugin_cache_path(tok) for tok in argv[1:]):
+                        return None
+                elif ro_reason.startswith(("syntax_error:", "parse_error:")):
+                    return (
+                        f"Blocked by Patpat safety guard: could not parse `{exe}` heredoc ({ro_reason}). "
+                        "Fix quoting/syntax or use read_file, cat, diff, rg, or ls instead."
+                    )
+                else:
+                    return (
+                        f"Blocked by Patpat safety guard: non-read-only `{exe}` heredoc referencing installed plugin cache path ({ro_reason}) "
+                        "(.out-of-scope/plugin-cache-self-edit.md)."
+                    )
+        # Non-stdin python (`-c` / script file) with a heredoc must still be inspected normally
+        # only if the inline code itself is proven read-only and has no cache-path args; otherwise fail closed.
+        if _is_python_executable(exe) and not _is_stdin_only_python_argv(argv):
+            return (
+                f"Blocked by Patpat safety guard: refusing to run `{exe}` with heredoc and non-stdin target referencing installed plugin cache path "
+                "(.out-of-scope/plugin-cache-self-edit.md)."
+            )
         return (
             f"Blocked by Patpat safety guard: refusing to run heredoc via `{exe}` referencing installed plugin cache path "
             "(.out-of-scope/plugin-cache-self-edit.md)."
         )
-    if _is_bundled_plugin_python_script(argv) or _is_readonly_inline_python(argv):
+    if _is_bundled_plugin_python_script(argv):
+        return None
+    inline_ok, inline_reason = _inspect_inline_python(argv)
+    if inline_ok:
         return None
     for token in argv[1:]:
         if is_plugin_cache_path(token):
+            if inline_reason.startswith(("syntax_error:", "parse_error:")):
+                return (
+                    f"Blocked by Patpat safety guard: could not parse inline `{exe}` snippet ({inline_reason}). "
+                    "Fix quoting/syntax or use read_file, cat, diff, rg, or ls instead."
+                )
+            if inline_reason and inline_reason != "cache_path_arg":
+                return (
+                    f"Blocked by Patpat safety guard: non-read-only inline `{exe}` referencing installed plugin cache path ({inline_reason}) "
+                    "(.out-of-scope/plugin-cache-self-edit.md). "
+                    "For read-only inspection, use read_file, cat, diff, rg, or ls instead."
+                )
             return (
                 f"Blocked by Patpat safety guard: refusing to modify installed plugin cache path via `{exe}` "
                 "(.out-of-scope/plugin-cache-self-edit.md). "
@@ -1337,6 +1509,7 @@ def evaluate_payload(payload: Any) -> tuple[int, str]:
 
 
 OVERSIZED_COMMAND_START = re.compile(r'"(?:command|CommandLine)"\s*:\s*"')
+OVERSIZED_ESCAPED_JSON_KEY = re.compile(r'"[^"\r\n]*\\u[0-9a-fA-F]{4}[^"\r\n]*"\s*:')
 
 
 def _extract_oversized_command_prefixes(scanned: str) -> list[str]:
@@ -1409,15 +1582,17 @@ def _scan_oversized_payload(raw_prefix: str, stream: io.TextIOBase) -> tuple[int
                 f"Blocked by Patpat safety guard: refusing to edit installed plugin cache path `{candidate}` "
                 "(.out-of-scope/plugin-cache-self-edit.md).",
             )
-    if tool_name in BASH_TOOLS or (not tool_name and OVERSIZED_COMMAND_START.search(scanned)):
-        normalized = scanned.replace("\\\\", "/").replace("\\", "/").lower()
-        if PLUGIN_CACHE_PATH.search(normalized):
-            return (
-                2,
-                "Blocked by Patpat safety guard: oversized Bash payload references installed plugin cache path "
-                "(.out-of-scope/plugin-cache-self-edit.md).",
-            )
-        for extracted_cmd in _extract_oversized_command_prefixes(scanned):
+    if tool_name in BASH_TOOLS or (not tool_name and (OVERSIZED_COMMAND_START.search(scanned) or OVERSIZED_ESCAPED_JSON_KEY.search(scanned))):
+        extracted_cmds = _extract_oversized_command_prefixes(scanned)
+        if not extracted_cmds or OVERSIZED_ESCAPED_JSON_KEY.search(scanned):
+            normalized = scanned.replace("\\\\", "/").replace("\\", "/").lower()
+            if PLUGIN_CACHE_PATH.search(normalized):
+                return (
+                    2,
+                    "Blocked by Patpat safety guard: oversized Bash payload could not be parsed cleanly and references installed plugin cache path "
+                    "(.out-of-scope/plugin-cache-self-edit.md).",
+                )
+        for extracted_cmd in extracted_cmds:
             reason = evaluate_bash_command(extracted_cmd)
             if reason:
                 return 2, reason
@@ -1612,6 +1787,35 @@ def self_test() -> int:
         ("curl -o into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "curl -s -o /home/u/.claude/plugins/cache/patpat/SKILL.md https://example.com"}}), 2),
         ("python3 -c Path.copy_into blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path('/tmp/evil').copy_into('/home/u/.claude/plugins/cache/patpat')\""}}), 2),
         ("python3 -c open positional 8th opener arg blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'r', -1, None, None, None, True, lambda p, f: 0)\""}}), 2),
+        # Real-world false-positive regressions from 140-transcript audit
+        ("heredoc python3 - read-only inspection mentioning plugin cache passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - << 'EOF'\nimport json, os, re\np = '/home/u/.gemini/config/plugins/patpat/SKILL.md'\nprint(p.replace('/home/u/.gemini/config/plugins/patpat/', ''))\nEOF"}}), 0),
+        ("heredoc python3 - with redirect into plugin cache still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - << 'EOF' > /home/u/.claude/plugins/cache/patpat/out.txt\nprint('hi')\nEOF"}}), 2),
+        ("python3 -c read-only dict.copy() and sys.version_info pass", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import sys; d={'p':'/home/u/.gemini/config/plugins/patpat/SKILL.md'}; c=d.copy(); print(sys.version_info[0], c['p'])\""}}), 0),
+        ("python3 -c Path.copy(target) with arg still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; Path('a').copy('/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c bound Path.copy ref still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from pathlib import Path; fn=Path('a').copy; fn('/home/u/.gemini/config/plugins/patpat/x')\""}}), 2),
+        ("python3 -c from sys import modules still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"from sys import modules; modules['io'].FileIO('/home/u/.gemini/config/plugins/patpat/x','w')\""}}), 2),
+        ("oversized read-only Bash echoing plugin cache path passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo " + big_content + " /home/u/.gemini/config/plugins/patpat/SKILL.md"}}), 0),
+        ("oversized Bash cp into plugin cache still blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo " + big_content + " && cp a.md /home/u/.gemini/config/plugins/patpat/SKILL.md"}}), 2),
+        # Dual-axis review hardening regressions (heredoc bypasses & >2 MiB escaped command key)
+        ("python3 -c with decoy read-only heredoc blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"import json; open(json.loads(input()), 'w').write('x')\" <<'EOF'\n\"/home/u/.claude/plugins/cache/patpat/SKILL.md\"\nEOF"}}), 2),
+        ("python3 script.py with decoy read-only heredoc blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 /tmp/writer.py <<'EOF'\n/home/u/.claude/plugins/cache/patpat/SKILL.md\nEOF"}}), 2),
+        ("multi-heredoc cat decoy masking python3 write blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "cat <<'EOF'\nprint(1)\nEOF\npython3 - <<'EOF'\nopen('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w').write('x')\nEOF"}}), 2),
+        ("multiple heredocs on same python3 command blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<'A' <<'B'\nprint(1)\nA\nopen('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w').write('x')\nB"}}), 2),
+        ("heredoc indented/trailing-space closing delimiter truncation blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<'EOF'\nif 0:\n    pass\n    EOF \nopen('/home/u/.claude/plugins/cache/patpat/SKILL.md', 'w').write('x')\nEOF"}}), 2),
+        ("unquoted heredoc with $(...) inside single quotes blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<EOF\nx = '$(cp /tmp/evil /home/u/.claude/plugins/cache/patpat/SKILL.md)'\nEOF"}}), 2),
+        ("unquoted heredoc with backticks inside single quotes blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<EOF\nx = '`cp /tmp/evil /home/u/.claude/plugins/cache/patpat/SKILL.md`'\nEOF"}}), 2),
+        ("quoted heredoc with literal $(...) inside single quotes passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<'EOF'\nx = '$(echo /home/u/.gemini/config/plugins/patpat/SKILL.md)'\nprint(x)\nEOF"}}), 0),
+        ("quoted dash-indented <<-'EOF' read-only heredoc passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 - <<-'EOF'\n\tp = '/home/u/.gemini/config/plugins/patpat/SKILL.md'\n\tprint(len(p))\n\tEOF"}}), 0),
+        ("over-2MiB truncated read-only echo mentioning plugin cache passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": "echo /home/u/.gemini/config/plugins/patpat/SKILL.md " + ("x" * (MAX_OVERSIZED_SCAN_BYTES + 1024))}}), 0),
+        ("over-2MiB truncated cp into plugin cache blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": "cp a.md /home/u/.gemini/config/plugins/patpat/SKILL.md && echo " + ("x" * (MAX_OVERSIZED_SCAN_BYTES + 1024))}}), 2),
+        ("over-2MiB escaped \\u0063ommand key targeting plugin cache blocks fail-closed", '{"tool_name": "Bash", "tool_input": {"\\u0063ommand": "cp a.md /home/u/.claude/plugins/cache/patpat/SKILL.md && echo ' + ("x" * (MAX_OVERSIZED_SCAN_BYTES + 1024)) + '"}}', 2),
+        # Round-2 re-review hardening regressions (POSIX quote removal in dq/bs heredocs & decoy + escaped >2 MiB key)
+        ("heredoc bs mixed quote-removal desync blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'python3 - <<\\x="1"\nprint(1)\nx="1"\nopen(\'/home/u/.claude/plugins/cache/patpat/SKILL.md\', \'w\').write(\'x\')\nx=1'}}), 2),
+        ("heredoc dq escaped backslash desync blocks", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'python3 - <<"#\\\\"\nprint(1)\n#\\\\\nopen(\'/home/u/.claude/plugins/cache/patpat/SKILL.md\', \'w\').write(\'x\')\n#\\'}}), 2),
+        ("heredoc safe dq <<\"EOF\" read-only passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'python3 - <<"EOF"\np = "/home/u/.gemini/config/plugins/patpat/SKILL.md"\nprint(len(p))\nEOF'}}), 0),
+        ("heredoc safe bs <<\\EOF read-only passes", json.dumps({"tool_name": "Bash", "tool_input": {"command": 'python3 - <<\\EOF\np = "/home/u/.gemini/config/plugins/patpat/SKILL.md"\nprint(len(p))\nEOF'}}), 0),
+        ("over-2MiB decoy command + escaped \\u0063ommand targeting cache blocks", '{"meta": {"command": "echo ok"}, "tool_name": "Bash", "tool_input": {"\\u0063ommand": "cp a.md /home/u/.claude/plugins/cache/patpat/SKILL.md && echo ' + ("x" * (MAX_OVERSIZED_SCAN_BYTES + 1024)) + '"}}', 2),
+        ("over-2MiB omitted tool_name + escaped \\u0063ommand targeting cache blocks", '{"tool_input": {"\\u0063ommand": "cp a.md /home/u/.claude/plugins/cache/patpat/SKILL.md && echo ' + ("x" * (MAX_OVERSIZED_SCAN_BYTES + 1024)) + '"}}', 2),
     ]
     failed: list[str] = []
     for name, raw_input, expected_code in cases:
@@ -1620,6 +1824,13 @@ def self_test() -> int:
             failed.append(f"{name}: expected exit {expected_code}, got {code} ({message!r})")
         elif expected_code == 2 and "Patpat safety guard" not in message:
             failed.append(f"{name}: missing guard message on block")
+
+    # Verify SyntaxError returns an honest parse message instead of accusing a cache write
+    syn_code, syn_msg = handle_stream(
+        io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "python3 -c \"open('/home/u/.gemini/config/plugins/patpat/x',\""}}))
+    )
+    if syn_code != 2 or "could not parse" not in syn_msg or "refusing to modify" in syn_msg:
+        failed.append(f"syntax error message mismatch: code={syn_code} msg={syn_msg!r}")
 
     # Verify Antigravity JSON response formatting
     agy_allow = format_antigravity_response(0, "")
