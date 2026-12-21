@@ -661,7 +661,7 @@ def run_self_test(hook: Any | None = None) -> None:
             plugin_data=plugin_data,
             now_ms=400_000,
         )
-        # Turn 2: Code-switched Thai + universal perf/UI tokens -> 1st fix/perf turn (no circuit breaker yet).
+        # Turn 2: Code-switched Thai + universal perf/UI tokens -> emits Signal[perf]+Signal[ui] WITHOUT tripping fix/debug counter on perf alone.
         dyn_t2 = m.handle_hook(
             {**dyn_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
             plugin_data=plugin_data,
@@ -671,19 +671,49 @@ def run_self_test(hook: Any | None = None) -> None:
         if "Signal[perf]:" not in t2_ctx or "Signal[ui]:" not in t2_ctx:
             raise AssertionError(f"expected perf + ui dynamic signals: {t2_ctx!r}")
         if "CIRCUIT BREAKER" in t2_ctx:
-            raise AssertionError(f"circuit breaker fired prematurely on 1st fix turn: {t2_ctx!r}")
-        # Wakeup dedupe on same prompt must NOT increment consecutiveFixTurns.
+            raise AssertionError(f"circuit breaker fired prematurely on 1st perf turn: {t2_ctx!r}")
+        # Wakeup dedupe on same prompt must NOT mutate consecutiveFixTurns.
         if m.handle_hook(
             {**dyn_base, "invocationNum": 0, "initialNumSteps": 15, "lastUserInput": "ช่วย optimize latency และเช็ค UI มือถือครับ"},
             plugin_data=plugin_data,
             now_ms=401_500,
         ) is not None:
             raise AssertionError("unchanged prompt wakeup was not deduplicated")
+        # Empty background wakeup must NOT inject duplicate STICKY_CONTEXT_COMPACT.
+        if m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 18, "lastUserInput": ""},
+            plugin_data=plugin_data,
+            now_ms=401_700,
+        ) is not None:
+            raise AssertionError("empty-prompt background wakeup injected redundant context")
         dyn_targets = m.state_paths(plugin_data, dyn_base["conversationId"])
         assert dyn_targets
-        if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns") != 1:
-            raise AssertionError("deduplicated wakeup mutated consecutiveFixTurns")
-        # Turn 3: Code-switched Japanese + universal regression/delivery tokens -> 2nd consecutive fix turn triggers CIRCUIT BREAKER.
+        if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns", 0) != 0:
+            raise AssertionError("non-debug perf turn without git churn should not increment consecutiveFixTurns")
+        # Two consecutive perf status questions MUST NOT trigger false CIRCUIT BREAKER (140-transcript audit regression).
+        dyn_perf2 = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 20, "lastUserInput": "high performance 1000x แล้วใช่ไหมครับ"},
+            plugin_data=plugin_data,
+            now_ms=401_800,
+        )
+        if "CIRCUIT BREAKER" in str((dyn_perf2 or {}).get("additional_context", "")):
+            raise AssertionError("perf status question falsely triggered CIRCUIT BREAKER")
+        # Bare reference URLs MUST NOT falsely emit Signal[delivery].
+        dyn_url = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 22, "lastUserInput": "ดู https://github.com/example/repo ว่ามีอะไรน่าใช้ไหม"},
+            plugin_data=plugin_data,
+            now_ms=401_900,
+        )
+        if "Signal[delivery]:" in str((dyn_url or {}).get("additional_context", "")):
+            raise AssertionError("reference URL falsely triggered Signal[delivery]")
+        # Turn 3a + 3b: Two consecutive debug/regression turns DO trigger CIRCUIT BREAKER.
+        dyn_t3a = m.handle_hook(
+            {**dyn_base, "invocationNum": 0, "initialNumSteps": 23, "lastUserInput": "พบ error และ bug หลังแก้"},
+            plugin_data=plugin_data,
+            now_ms=401_950,
+        )
+        if "CIRCUIT BREAKER" in str((dyn_t3a or {}).get("additional_context", "")):
+            raise AssertionError("circuit breaker fired on 1st debug turn")
         dyn_t3 = m.handle_hook(
             {**dyn_base, "invocationNum": 0, "initialNumSteps": 25, "lastUserInput": "まだ regression があります。直して commit & deploy してください"},
             plugin_data=plugin_data,
@@ -710,7 +740,7 @@ def run_self_test(hook: Any | None = None) -> None:
             now_ms=403_000,
         )
         t4_ctx = (dyn_t4 or {}).get("additional_context", "")
-        if t4_ctx != m.STICKY_CONTEXT_COMPACT or "in any language" not in t4_ctx or "after 2+ fix/perf turns" not in t4_ctx:
+        if t4_ctx != m.STICKY_CONTEXT_COMPACT or "in any language" not in t4_ctx or "after 2+ debug/churn turns" not in t4_ctx:
             raise AssertionError(f"neutral turn did not return language-agnostic STICKY_CONTEXT_COMPACT: {t4_ctx!r}")
         if (m.read_json(dyn_targets["state"]) or {}).get("consecutiveFixTurns", 0) != 0:
             raise AssertionError("neutral turn did not reset consecutiveFixTurns")
@@ -1197,6 +1227,118 @@ def run_self_test(hook: Any | None = None) -> None:
                 ctx_i = str((out_i or {}).get("additional_context", ""))
                 if "Signal[learn]:" not in ctx_i:
                     raise AssertionError(f"PreInvocation wakeup wiped repeatFileCounts before turn 3: {ctx_i!r}")
+        # Real-world Antigravity attachment-prefixed and line-start /patpat activations (8a4fcf18 + review regressions)
+        for real_prompt in (
+            '@[conversation:"DeepSeek V4.1 Flash Update"] ทำงานต่อจากนี้ครับ\n/patpat ทีมหัวกะทิเข้าทำงานต่อครับ',
+            '@[Quote] /patpat fix this layout bug',
+            '```\nTypeError: foo\n```\n/patpat fix this',
+            'Example:\n/patpat foo\n\n/patpat real task',
+            'line 1\r\n/patpat fix CRLF',
+        ):
+            if m.classify_prompt(real_prompt) != "activate":
+                raise AssertionError(f"Antigravity attachment/line-start activation rejected: {real_prompt!r}")
+        for disable_attached in (
+            '@[Quote] /patpat off',
+            '@[conversation:"X"] /patpat stop',
+            '@[Quote] /patpat disable',
+            '@[conversation:"X"] ดูให้หน่อย\n/patpat off',
+        ):
+            if m.classify_prompt(disable_attached) != "disable":
+                raise AssertionError(f"attachment-prefixed opt-out not classified as disable: {disable_attached!r}")
+        for mismatched_fence in (
+            '```\n~~~\n```\n/patpat real task',
+        ):
+            if m.classify_prompt(mismatched_fence) != "activate":
+                raise AssertionError(f"mismatched inner fence swallowed /patpat activation: {mismatched_fence!r}")
+        for quoted_multiline in (
+            'Example:\n/patpat fix the bug',
+            'Docs:\n```\n/patpat fix the bug\n```',
+            'Docs:\n~~~\n/patpat fix the bug\n~~~',
+            'Unclosed:\n```\n/patpat fix the bug',
+            'Header\n/patpat off',
+        ):
+            if m.classify_prompt(quoted_multiline) == "activate":
+                raise AssertionError(f"non-activation multiline prompt falsely activated: {quoted_multiline!r}")
+
+        # Post-compaction empty wakeup MUST preserve lastPromptHash and emit full STICKY_CONTEXT
+        ec_base = {
+            "hookEventName": "PreInvocation",
+            "conversationId": "agy-empty-compact",
+            "workspacePaths": [str(Path(directory) / "ec-proj")],
+        }
+        m.handle_hook(
+            {**ec_base, "invocationNum": 0, "initialNumSteps": 10, "lastUserInput": "/patpat start"},
+            plugin_data=plugin_data,
+            now_ms=535_000,
+        )
+        m.handle_hook(
+            {**ec_base, "invocationNum": 0, "initialNumSteps": 20, "lastUserInput": "follow up task"},
+            plugin_data=plugin_data,
+            now_ms=535_500,
+        )
+        ec_targets = m.state_paths(plugin_data, ec_base["conversationId"])
+        assert ec_targets
+        prev_hash_before = (m.read_json(ec_targets["state"]) or {}).get("lastPromptHash")
+        assert prev_hash_before
+        dyn_empty_compact = m.handle_hook(
+            {**ec_base, "invocationNum": 0, "initialNumSteps": 2, "lastUserInput": ""},
+            plugin_data=plugin_data,
+            now_ms=536_000,
+        )
+        if not dyn_empty_compact or dyn_empty_compact.get("additional_context") != m.STICKY_CONTEXT:
+            raise AssertionError(f"post-compaction empty wakeup did not restore full STICKY_CONTEXT: {dyn_empty_compact!r}")
+        if (m.read_json(ec_targets["state"]) or {}).get("lastPromptHash") != prev_hash_before:
+            raise AssertionError("post-compaction empty wakeup dropped lastPromptHash")
+
+        # --clear without PLUGIN_DATA in shell env reports explicit reason instead of silent {"cleared": 0}
+        env_no_data = {k: v for k, v in os.environ.items() if k not in m.PLUGIN_DATA_ENV_KEYS}
+        cli_clear_no_env = subprocess.run(
+            [sys.executable, str(script_path), "--clear"],
+            text=True,
+            capture_output=True,
+            env=env_no_data,
+            check=False,
+        )
+        no_env_json = json.loads(cli_clear_no_env.stdout)
+        if cli_clear_no_env.returncode != 0 or no_env_json.get("cleared") != 0 or no_env_json.get("reason") != "no_plugin_data_env":
+            raise AssertionError(f"CLI --clear without PLUGIN_DATA should report reason: {cli_clear_no_env.stdout!r}")
+
+        # Mid-session /patpat re-activation must preserve repeatFileCounts churn memory
+        re_repo = Path(plugin_data).parent / "reactivate-churn-repo"
+        re_repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=re_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.invalid"], cwd=re_repo, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "t"], cwd=re_repo, check=True, capture_output=True)
+        (re_repo / "view.tsx").write_text("export const V = () => <div>0</div>;\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=re_repo, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=re_repo, check=True, capture_output=True)
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "re-churn", "cwd": str(re_repo), "prompt": "/patpat start"},
+            plugin_data=plugin_data,
+            now_ms=540_000,
+        )
+        (re_repo / "view.tsx").write_text("export const V = () => <div>1</div>;\n", encoding="utf-8")
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "re-churn", "cwd": str(re_repo), "prompt": "edit 1"},
+            plugin_data=plugin_data,
+            now_ms=541_000,
+        )
+        (re_repo / "view.tsx").write_text("export const V = () => <div>2</div>;\n", encoding="utf-8")
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "re-churn", "cwd": str(re_repo), "prompt": "edit 2"},
+            plugin_data=plugin_data,
+            now_ms=542_000,
+        )
+        # Re-invoke /patpat mid-session -> repeatFileCounts must survive!
+        m.handle_hook(
+            {"hook_event_name": "UserPromptSubmit", "session_id": "re-churn", "cwd": str(re_repo), "prompt": "/patpat continue"},
+            plugin_data=plugin_data,
+            now_ms=543_000,
+        )
+        re_state = m.read_active_state(plugin_data, "re-churn", str(re_repo), 543_500, m.DEFAULT_TTL_MS)
+        if (re_state or {}).get("repeatFileCounts", {}).get("view.tsx", 0) < 2:
+            raise AssertionError(f"mid-session /patpat re-activation wiped repeatFileCounts: {re_state!r}")
+
     print("Patpat loop sticky-hook self-test passed.")
 
 

@@ -2,7 +2,7 @@
 name: patpat-reviewer
 description: Independently challenge an implementation and its verification evidence without modifying repository or external state.
 tools:
-  - view_file
+  - read_file
   - grep_search
 mainAgent: false
 subagent: true

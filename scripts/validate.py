@@ -727,7 +727,7 @@ def validate_agent_adapters(root: Path, parsed: dict[str, dict[str, object]], er
     antigravity_expected = {
         "patpat-reviewer": {
             "skills": ["skills/patpat-review"],
-            "tools": ["view_file", "grep_search"],
+            "tools": ["read_file", "grep_search"],
         },
     }
     for name, required in antigravity_expected.items():
@@ -2494,7 +2494,7 @@ def run_self_test(
     def use_antigravity_tools_for_claude(fixture: Path) -> None:
         agent = fixture / "adapters" / "claude" / "agents" / "patpat-reviewer.md"
         text = agent.read_text(encoding="utf-8")
-        agent.write_text(text.replace("  - Read\n  - Grep\n", "  - view_file\n  - grep_search\n", 1), encoding="utf-8")
+        agent.write_text(text.replace("  - Read\n  - Grep\n", "  - read_file\n  - grep_search\n", 1), encoding="utf-8")
 
     def drop_claude_agents_entry(fixture: Path) -> None:
         marketplace = fixture / ".claude-plugin" / "marketplace.json"
