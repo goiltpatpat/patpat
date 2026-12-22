@@ -58,9 +58,9 @@ Rule numbers are stable: retired rules leave gaps and are never renumbered so cr
 - Match tone to mode: keep `reference` dry and factual; let `explanation` state a clear point of view.
 - Name exact symbols, flags, and commands throughout so canonical domain terms stay consistent.
 
-## Deterministic AST and comment check
+## Optional AST check (delivery Floor Guard)
 
-Run [`scripts/unslop_ast_check.py`](scripts/unslop_ast_check.py) for deterministic checking across Rules 12/16 (`ai-conversational-slop`), 19 (`broad-exception-swallowing`, `single-caller-wrapper`, JS/TS empty `catch`, broad `contextlib.suppress`), and 20 (`test-skipping-annotation`, `test-skipping-call`, `linter-suppression`, `tautological-test`, `test-sleep-call`, `deleted-test-or-assertion`), supporting whole paths and `--diff` filtering. In Git repos with staged or untracked files, prefer `git diff HEAD | python3 <loaded-skill-directory>/scripts/unslop_ast_check.py --diff` plus passing new untracked paths directly; in non-Git workspaces, pass changed file paths directly (`python3 <loaded-skill-directory>/scripts/unslop_ast_check.py <paths>`) so an empty `git diff` pipe never produces a false-green exit `0`.
+For ordinary prose and code review, apply the catalog above directly against the diff and live artifacts. [`scripts/unslop_ast_check.py`](scripts/unslop_ast_check.py) remains available when you want deterministic Floor Guard checking (also invoked automatically by `verify_review.py` on Git delivery receipts) across Rules 12/16, 19, and 20 via `git diff HEAD | python3 <loaded-skill-directory>/scripts/unslop_ast_check.py --diff`.
 
 ## Mutation boundary
 

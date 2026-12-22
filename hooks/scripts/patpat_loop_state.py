@@ -82,30 +82,29 @@ DISABLE = re.compile(
 STICKY_CONTEXT = (
     "Patpat Loop is active. Use the Patpat Loop skill for this turn; follow the operating protocol. "
     "Re-classify each new task; read unread playbooks. "
-    "Elevate lay asks to repo symbols, domain/craft/eval terms, first-principles leverage & criteria. "
-    "Design-gate (patpat-architect) if adding/removing/swapping/major-bumps a direct runtime dependency, SDK, or service provider, "
-    "or editing auth/permissions/secrets/billing/schema/contracts/CI/deploy. "
-    "Auth, billing, secrets, schema/migration, architecture, or cross-cutting work needs independent review before reporting. "
+    "Elevate asks to repo symbols, domain/craft/eval terms, first-principles & criteria. "
+    "Craft (major/UI): study references, rough E2E slice, inspect live & fix worst defect, rebuild if stuck, Draft 1 + fresh critic, note weaknesses. "
+    "Design-gate if adding/removing/swapping/major-bumps a direct runtime dependency, SDK, or service provider, or editing auth/secrets/billing/schema/contracts/CI/deploy. "
+    "Auth/billing/secrets/schema/migration, architecture, or cross-cutting work needs independent review before reporting. "
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
-    "A preview or staging deploy Patpat starts also needs a named request, fresh verify, independent review, and rollback. "
-    "Specialists: perf->patpat-perf, doc/diff slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect. "
+    "A preview or staging deploy Patpat starts also needs a named request, verify, review & rollback. "
+    "Specialists: perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect. "
     "Mirror the user's language; keep internal labels silent."
 )
 STICKY_CONTEXT_COMPACT = (
-    "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language; "
-    "load unread specialists). Elevate lay asks to repo symbols, domain/craft/eval terms, first-principles & criteria; "
-    "Proof before edit; verify real surface (UI: browser); after 2+ debug/churn turns, diff & falsify/reset; "
-    "design-gate deps/auth/schema/contracts/CI; review schema/migration & cross-cutting; no implicit deploy; "
-    'commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
+    "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language). "
+    "Elevate asks to repo symbols & domain/craft/eval terms; Proof before edit; verify real surface (UI: browser), fix worst defect, note weaknesses; "
+    "after 2+ debug/churn turns, diff & falsify/rebuild; design-gate deps/auth/schema/contracts/CI; review schema/migration & cross-cutting; "
+    'no implicit deploy; commit/PR needs delivery intent; merge needs explicit "land"/"merge".'
 )
 MAX_CONTEXT_CHARS = 1200
 CIRCUIT_BREAKER_THRESHOLD = 2
 CIRCUIT_BREAKER_CONTEXT = (
-    "CIRCUIT BREAKER (2+ consecutive debug/churn turns): STOP patching symptoms. "
-    "Diff your recent commits first, falsify your premise, verify on the live surface, "
-    "and run independent review (patpat-review) before any commit/deploy."
+    "CIRCUIT BREAKER (2+ debug/churn turns): STOP patching symptoms. "
+    "Diff recent commits, falsify premise, or rebuild cleanly; "
+    "verify live and run cold-context review (patpat-review) before commit/deploy."
 )
 # Two-layer language-agnostic signal design (consistent with PR #176):
 # Pure natural-language intent in any language is handled by the LLM via STICKY_CONTEXT_COMPACT;
@@ -125,7 +124,7 @@ TURN_SIGNAL_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
             r"\b(?:perf|performance|latency|slow|slower|faster|speed|optimi[sz](?:e|ed|ing|ation)|benchmarks?|bottlenecks?|throughput|timeouts?)\b",
             re.IGNORECASE,
         ),
-        "Signal[perf]: read patpat-perf; measure real before/after; never cap or hack model defaults without live A/B proof.",
+        "Signal[perf]: read patpat-perf; question arch/delete unnecessary steps; survey real bottlenecks -> ROI + minimal-verify plan; live A/B proof before/after.",
     ),
     (
         "ui",
@@ -187,8 +186,8 @@ WORKSPACE_SIGNAL_TEXTS: dict[str, str] = {
         "(patpat-review / patpat-reviewer) after fresh verify before reporting."
     ),
     "craft": (
-        "Signal[craft]: UI wave detected; apply patpat-unslop + host design skills; "
-        "cut generic AI cliches/placeholder copy; verify Desktop + Mobile craft."
+        "Signal[craft]: UI wave; study references, cut AI cliches, inspect Desktop + Mobile & fix worst defect, "
+        "send Draft 1 to a fresh critic."
     ),
     "learn": (
         "Signal[learn]: recurring churn detected (3+ turns); after verify, propose one structural guard "
