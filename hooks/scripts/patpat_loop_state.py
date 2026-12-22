@@ -81,17 +81,16 @@ DISABLE = re.compile(
 )
 STICKY_CONTEXT = (
     "Patpat Loop is active. Use the Patpat Loop skill for this turn; follow the operating protocol. "
-    "Re-classify each new task; read unread playbooks. "
-    "Elevate asks to repo symbols, domain/craft/eval terms, first-principles & criteria. "
-    "Craft (major/UI): study references, rough E2E slice, inspect live & fix worst defect, rebuild if stuck, Draft 1 + fresh critic, note weaknesses. "
+    "Re-classify each new task; elevate asks to repo symbols, domain/craft/eval terms, first-principles & criteria. "
+    "Major/UI craft: references, rough E2E, live inspect, rebuild if stuck, Draft 1 + fresh critic, note weaknesses. "
     "Design-gate if adding/removing/swapping/major-bumps a direct runtime dependency, SDK, or service provider, or editing auth/secrets/billing/schema/contracts/CI/deploy. "
     "Auth/billing/secrets/schema/migration, architecture, or cross-cutting work needs independent review before reporting. "
     "Activation authorizes the loop, proof, and verification; default commit/PR needs delivery intent. "
     "Higher-priority repository rules or opt-out block delivery. Merge requires explicit \"land\" or \"merge\". "
     "Do not deploy, force-push, or publish packages by implication. "
-    "A preview or staging deploy Patpat starts also needs a named request, verify, review & rollback. "
-    "Specialists: perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect. "
-    "Mirror the user's language; keep internal labels silent."
+    "A preview or staging deploy Patpat starts also needs named request, verify, review & rollback. "
+    "perf->patpat-perf, slop->patpat-unslop, review->patpat-review, debug->patpat-debug, design->patpat-architect. "
+    "Mirror the user's language."
 )
 STICKY_CONTEXT_COMPACT = (
     "Patpat Loop is active this session (follow operating protocol in any language; mirror the user's language). "
@@ -152,7 +151,7 @@ MAX_REPEAT_FILE_ENTRIES = 32
 MAX_REPEAT_FILE_COUNT = 999
 MAX_REPEAT_FILE_KEY_LENGTH = 256
 SENSITIVE_REVIEW_PATH = re.compile(
-    r"(?:^|/)(?:[^/]*(?:auth|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
+    r"(?:^|/)(?:[^/]*(?:auth(?!ors?\b)|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
     re.IGNORECASE,
 )
 UI_FILE_EXTENSIONS = frozenset(
@@ -245,10 +244,18 @@ def classify_prompt(prompt: object) -> str:
     return "inactive"
 
 
+_MENTION_TAG = re.compile(r'@\[(?:[^\]"]|"(?:\\.|[^"\\])*")*\]')
+
+
 def classify_turn_signals(prompt: object) -> tuple[str, ...]:
     if not isinstance(prompt, str) or not prompt.strip():
         return ()
-    return tuple(name for name, pattern, _ in TURN_SIGNAL_PATTERNS if pattern.search(prompt))
+    # Strip fenced code blocks and host mention tags (e.g. `@[conversation:"..."]`, `@[Quote]`)
+    # so pasted logs or quoted titles do not trigger false-positive turn signals.
+    cleaned = _MENTION_TAG.sub(" ", _FENCED_CODE_BLOCK.sub(" ", prompt))
+    if not cleaned.strip():
+        return ()
+    return tuple(name for name, pattern, _ in TURN_SIGNAL_PATTERNS if pattern.search(cleaned))
 
 
 def compose_sticky_context(
@@ -913,17 +920,6 @@ def _parse_porcelain_paths(porcelain: str) -> tuple[str, ...]:
     return tuple(paths)
 
 
-def _count_diff_changed_lines(diff_text: str) -> int:
-    """Count added/removed content lines in unified `git diff` output, excluding file headers."""
-    count = 0
-    for line in diff_text.splitlines():
-        if line.startswith(("+++", "---", "@@")):
-            continue
-        if line.startswith(("+", "-")):
-            count += 1
-    return count
-
-
 def classify_workspace_signals(
     changed_files: tuple[str, ...],
     changed_lines: int = 0,
@@ -960,8 +956,40 @@ def _merge_signals(*groups: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(merged)
 
 
+def _count_numstat_changed_lines(numstat_text: str) -> int:
+    total = 0
+    for line in numstat_text.splitlines():
+        parts = line.split("\t", 2)
+        if len(parts) < 2:
+            continue
+        added, deleted = parts[0].strip(), parts[1].strip()
+        if added.isdigit():
+            total += int(added)
+        if deleted.isdigit():
+            total += int(deleted)
+    return total
+
+
+def _hash_dirty_files(root: Path, changed_files: tuple[str, ...], max_files: int = 32, max_bytes: int = 262_144) -> str:
+    hasher = hashlib.sha256()
+    for rel in changed_files[:max_files]:
+        hasher.update(rel.encode("utf-8", errors="replace"))
+        hasher.update(b"\0")
+        target = root / rel
+        try:
+            if target.is_file() and not target.is_symlink():
+                with target.open("rb") as fh:
+                    hasher.update(fh.read(max_bytes))
+            else:
+                hasher.update(b"<non-file>")
+        except OSError:
+            hasher.update(b"<unreadable>")
+        hasher.update(b"\0")
+    return hasher.hexdigest()
+
+
 def _inspect_workspace_dirty_state(cwd: object) -> tuple[str | None, tuple[str, ...], int]:
-    """Return (dirty_signature, changed_files, changed_lines) from git status/diff, or (None, (), 0)."""
+    """Return (dirty_signature, changed_files, changed_lines) from git status/numstat, or (None, (), 0)."""
     if not isinstance(cwd, str) or not cwd:
         return None, (), 0
     root = Path(cwd)
@@ -969,7 +997,7 @@ def _inspect_workspace_dirty_state(cwd: object) -> tuple[str | None, tuple[str, 
         return None, (), 0
     try:
         status_proc = subprocess.run(
-            ["git", "status", "--porcelain"],
+            ["git", "-c", "core.quotepath=false", "status", "--porcelain"],
             cwd=root,
             check=False,
             capture_output=True,
@@ -988,7 +1016,7 @@ def _inspect_workspace_dirty_state(cwd: object) -> tuple[str | None, tuple[str, 
     changed_files = _parse_porcelain_paths(porcelain)
     try:
         diff_proc = subprocess.run(
-            ["git", "diff", "HEAD"],
+            ["git", "diff", "--numstat", "HEAD"],
             cwd=root,
             check=False,
             capture_output=True,
@@ -997,11 +1025,64 @@ def _inspect_workspace_dirty_state(cwd: object) -> tuple[str | None, tuple[str, 
             errors="replace",
             timeout=0.3,
         )
-        diff_text = diff_proc.stdout if diff_proc.returncode == 0 else ""
+        numstat_text = diff_proc.stdout if diff_proc.returncode == 0 else ""
     except (subprocess.SubprocessError, OSError):
-        diff_text = ""
-    changed_lines = _count_diff_changed_lines(diff_text)
-    return hash_value(f"{porcelain}\n--\n{diff_text}"), changed_files, changed_lines
+        numstat_text = ""
+    changed_lines = _count_numstat_changed_lines(numstat_text)
+    content_sig = _hash_dirty_files(root, changed_files)
+    return hash_value(f"{porcelain}\n--\n{numstat_text}\n--\n{content_sig}"), changed_files, changed_lines
+
+
+def _workspace_branch(cwd: object) -> str | None:
+    if not isinstance(cwd, str) or not cwd:
+        return None
+    root = Path(cwd)
+    if not (root / ".git").exists():
+        return None
+    for cmd in (["git", "symbolic-ref", "--short", "HEAD"], ["git", "rev-parse", "--short", "HEAD"]):
+        try:
+            proc = subprocess.run(
+                cmd,
+                cwd=root,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=0.2,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                return proc.stdout.strip()[:40]
+        except (subprocess.SubprocessError, OSError):
+            return None
+    return None
+
+
+def _compose_compaction_context(
+    cwd: object,
+    changed_files: tuple[str, ...] | None = None,
+    changed_lines: int | None = None,
+) -> str:
+    """Return STICKY_CONTEXT plus a compact live Git working-memory anchor when space permits."""
+    branch = _workspace_branch(cwd)
+    if not branch:
+        return STICKY_CONTEXT
+    if changed_files is None or changed_lines is None:
+        _, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
+    if changed_files:
+        preview = ", ".join(Path(p).name for p in changed_files[:3])
+        if len(changed_files) > 3:
+            preview = f"{preview}, +{len(changed_files) - 3}"
+        lines_part = f", {changed_lines}L" if changed_lines > 0 else ""
+        anchor = f"Anchor: branch={branch}, dirty={len(changed_files)} ({preview}{lines_part})."
+    else:
+        anchor = f"Anchor: branch={branch}, clean."
+    budget = MAX_CONTEXT_CHARS - len(STICKY_CONTEXT) - 1
+    if budget < 24:
+        return STICKY_CONTEXT
+    if len(anchor) > budget:
+        anchor = f"{anchor[: budget - 3].rstrip()}..."
+    return f"{STICKY_CONTEXT} {anchor}"
 
 
 def _workspace_dirty_signature(cwd: object) -> str | None:
@@ -1073,7 +1154,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             last_dirty_signature=_current_dirty_signature(current),
             repeat_file_counts=_current_repeat_file_counts(current),
         )
-        return context_output(event, STICKY_CONTEXT)
+        return context_output(event, _compose_compaction_context(cwd))
     if event == "PreInvocation":
         inv_num = payload.get("invocationNum")
         if isinstance(inv_num, int) and not isinstance(inv_num, bool) and inv_num > 0:
@@ -1118,7 +1199,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                         last_dirty_signature=_current_dirty_signature(current),
                         repeat_file_counts=_current_repeat_file_counts(current),
                     )
-                    return context_output(event, STICKY_CONTEXT)
+                    return context_output(event, _compose_compaction_context(cwd))
                 if isinstance(init_steps, int) and (not isinstance(prev_steps, int) or init_steps > prev_steps):
                     _refresh_state(
                         targets,
@@ -1199,7 +1280,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
                 last_dirty_signature=_current_dirty_signature(current),
                 repeat_file_counts=_current_repeat_file_counts(current),
             )
-            return context_output(event, STICKY_CONTEXT)
+            return context_output(event, _compose_compaction_context(cwd))
         dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
         next_fix_turns = (
             _current_fix_turns(current)
@@ -1235,7 +1316,7 @@ def handle_hook(payload: dict[str, Any], plugin_data: str | None = None, now_ms:
             repeat_file_counts=next_repeat_counts,
         )
         if compacted:
-            return context_output(event, STICKY_CONTEXT)
+            return context_output(event, _compose_compaction_context(cwd, changed_files, changed_lines))
         return context_output(event, compose_sticky_context(STICKY_CONTEXT_COMPACT, merged_signals, next_fix_turns))
     dirty_sig, changed_files, changed_lines = _inspect_workspace_dirty_state(cwd)
     next_fix_turns = _next_fix_turns(current, turn_signals, dirty_sig)

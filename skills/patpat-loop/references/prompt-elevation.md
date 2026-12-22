@@ -38,3 +38,11 @@ Before committing to a non-trivial plan, fix, or claim, ask: *what concrete inpu
 ## 5. Domain Vocabulary Precision
 
 Silently translate brief or non-English asks into exact repo symbols and practitioner terms (*idempotency, backpressure, spatial hierarchy, editorial typography, state invariants, frame pacing, Amdahl's Law*) while replying in the user's natural language and register. Exact domain vocabulary narrows reasoning far better per token than verbose rules.
+
+## 6. Context Hygiene & Single-Writer Shielding
+
+Treat context as a decaying attention budget (avoid drifting into the 40–60% "dumb zone"):
+
+- **Single-threaded writes by default**: keep coupled debugging, refactors, and implementation in one agent window; multi-agent chatter degrades sequential reasoning.
+- **Earned subagent isolation**: spawn subagents strictly for (a) **context-rot shielding** (offloading noisy read-only recon/log triage so the main thread gets a compact summary), (b) **fresh-context adversarial review**, or (c) genuinely disjoint parallel slices with frozen interfaces.
+- **Deliberate compaction**: on long sessions or phase transitions, summarize verified facts, active invariants, and remaining slice cleanly rather than carrying raw dumps forward.
