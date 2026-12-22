@@ -53,4 +53,4 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 | Independent diff and evidence review (mandatory delivery gate) | [`patpat-review`](../../patpat-review/SKILL.md) | [Independent review](../playbooks/independent-review.md) |
 | Adversarial skeptical probe of logic, edge cases, and assumptions | [`patpat-interrogate`](../../patpat-interrogate/SKILL.md) | Direct (distinct from `patpat-review`) |
 
-Resolve overlaps by the earliest unsettled decision: architect settles the contract, plan sequences phases, impact assesses downstream risk without redesigning, and prototype settles an empirical fork.
+Resolve overlaps by the earliest unsettled decision: architect settles the contract, plan sequences phases, impact assesses downstream risk without redesigning, and prototype settles an empirical fork. Host maps: [Claude Code](host-claude-code.md), [Antigravity](host-antigravity.md).

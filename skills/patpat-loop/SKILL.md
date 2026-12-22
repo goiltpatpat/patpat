@@ -55,7 +55,7 @@ Core: [Proof over proxy](principles/proof-over-proxy.md) · [Sequence verifiable
 
 ## Route the work
 
-Resolve `metadata.patpat.ontology` against live evidence (Shape 0/1 skips full [operating protocol](references/operating-protocol.md#skill-state-and-mutation-gate)). Read `disable-model-invocation: true` specialist `SKILL.md` files directly. Host maps (once/session): [Claude Code](references/host-claude-code.md), Antigravity (`references/host-antigravity.md`).
+Resolve `metadata.patpat.ontology` against live evidence (Shape 0/1 skips full [operating protocol](references/operating-protocol.md#skill-state-and-mutation-gate)). Read `disable-model-invocation: true` specialist `SKILL.md` files directly. Host maps (once/session): Claude Code (`references/host-claude-code.md`), Antigravity (`references/host-antigravity.md`).
 
 Route to earliest unresolved decision ([route catalog](references/route-catalog.md) for other specialists; default ambiguous multi-step work to `patpat-architect` or `patpat-run`):
 

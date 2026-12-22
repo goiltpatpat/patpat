@@ -1132,6 +1132,35 @@ def run_self_test(hook: Any | None = None) -> None:
         # Post-compaction STICKY_CONTEXT preserves silent elevation across domain/craft/eval terms
         if "domain/craft/eval terms" not in m.STICKY_CONTEXT or "first-principles" not in m.STICKY_CONTEXT:
             raise AssertionError("STICKY_CONTEXT must preserve silent prompt elevation after compaction")
+        # Regression: host mention tags (`@[conversation:"..."]`, `@[Quote]`) and fenced code blocks
+        # must NOT falsely trigger TURN_SIGNAL_PATTERNS, and `author.md` must NOT match `auth`.
+        if m.classify_turn_signals('@[conversation:"Evaluating PatPat Plugin Performance"] ช่วยดูหน่อยครับ') != ():
+            raise AssertionError("host conversation mention tag falsely triggered turn signals")
+        if m.classify_turn_signals('@[conversation:"[WIP] Fix error"] ช่วยดูหน่อยครับ') != ():
+            raise AssertionError("bracketed host conversation mention tag falsely triggered turn signals")
+        if m.classify_turn_signals("ช่วยอธิบายส่วนนี้:\n```\nerror: timeout on mobile deploy\n```") != ():
+            raise AssertionError("fenced code block falsely triggered turn signals")
+        if "review" in m.classify_workspace_signals(("docs/author.md", "docs/authors.txt")):
+            raise AssertionError("author.md/authors.txt falsely matched SENSITIVE_REVIEW_PATH")
+        if "review" not in m.classify_workspace_signals(("src/auth.py",)):
+            raise AssertionError("src/auth.py failed to match SENSITIVE_REVIEW_PATH")
+        # Post-compaction live working-memory anchor: appends branch + dirty summary in a Git repo
+        # within MAX_CONTEXT_CHARS, while staying byte-identical to STICKY_CONTEXT in non-Git dirs.
+        anchor_ctx = m.handle_hook(
+            {
+                "hook_event_name": "SessionStart",
+                "source": "compact",
+                "session_id": "churn-learn",
+                "cwd": str(churn_learn_repo),
+            },
+            plugin_data=plugin_data,
+            now_ms=523_500,
+        )
+        anchor_text = str((anchor_ctx or {}).get("additional_context", ""))
+        if not anchor_text.startswith(m.STICKY_CONTEXT) or "Anchor: branch=" not in anchor_text or "app.tsx" not in anchor_text:
+            raise AssertionError(f"post-compaction Git anchor missing expected live state: {anchor_text!r}")
+        if len(anchor_text) > m.MAX_CONTEXT_CHARS:
+            raise AssertionError(f"post-compaction Git anchor exceeded MAX_CONTEXT_CHARS: {len(anchor_text)}")
         # repeatFileCounts schema validation rejects malformed state
         bad_state = m.state_value(
             m.project_fingerprint(str(churn_learn_repo)),
