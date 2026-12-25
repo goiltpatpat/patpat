@@ -1895,7 +1895,7 @@ def run_self_test(
         (fixture / "skills" / "patpat-run" / "scripts" / "validate_plan.py").unlink()
 
     def strip_impact_boundary(fixture: Path) -> None:
-        skill = fixture / "skills" / "patpat-impact" / "SKILL.md"
+        skill = fixture / "skills" / "patpat-inspect" / "SKILL.md"
         text = skill.read_text(encoding="utf-8")
         skill.write_text(
             text.replace("Grep callers is not the deliverable.", "Caller lists are enough.", 1),
@@ -2118,11 +2118,11 @@ def run_self_test(
         )
 
     def strip_sandbox_worker_fallback(fixture: Path) -> None:
-        swarm_skill = fixture / "skills" / "patpat-swarm" / "SKILL.md"
-        text = swarm_skill.read_text(encoding="utf-8")
-        swarm_skill.write_text(
+        run_skill = fixture / "skills" / "patpat-run" / "SKILL.md"
+        text = run_skill.read_text(encoding="utf-8")
+        run_skill.write_text(
             text.replace(
-                "for sandboxed or no-filesystem subagents (such as `browser` or workspace-jailed agents) that cannot read outside the sandbox, omit that `Read` line and inline the compact worker contract summary (operator = user, bounded scope, no ship/external writes, no unauthorized spawn, no `sleep`/polling loops, raw evidence only) at the top of the brief.",
+                "for sandboxed or no-filesystem subagents, omit that line and inline the compact worker contract summary.",
                 "always require reading that file.",
                 1,
             ),
@@ -2542,11 +2542,11 @@ def run_self_test(
         (directory / "broad-worker.md").write_text("---\nname: broad-worker\ndescription: Broad worker.\n---\nEdit everything.\n", encoding="utf-8")
 
     def remove_skill_policy_target(fixture: Path) -> None:
-        source = fixture / "skills" / "patpat-impact"
-        destination = fixture / "skills" / "patpat-impact-copy"
+        source = fixture / "skills" / "patpat-plan"
+        destination = fixture / "skills" / "patpat-plan-copy"
         shutil.copytree(source, destination)
         skill = destination / "SKILL.md"
-        skill.write_text(skill.read_text(encoding="utf-8").replace("name: patpat-impact", "name: patpat-impact-copy", 1), encoding="utf-8")
+        skill.write_text(skill.read_text(encoding="utf-8").replace("name: patpat-plan", "name: patpat-plan-copy", 1), encoding="utf-8")
 
     def add_codex_agents(fixture: Path) -> None:
         manifest = fixture / ".codex-plugin" / "plugin.json"

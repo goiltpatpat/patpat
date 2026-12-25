@@ -28,7 +28,7 @@ Read repository truth, [prompt elevation](../patpat-loop/references/prompt-eleva
    - **Concurrent transaction proof**: for money, inventory, quota, or booking mutations, include at least two overlapping requests against the real store.
    - **Tool-surface pruning**: for agentic or privileged components, expose only the minimum tools needed for each role up front rather than relying on post-hoc denials.
    - **Concurrency ownership**: separate per-actor write targets (files, keys, branches) and merge at read time before reaching for locks; serialize structurally (lock, CAS, or single-writer phase) only when one shared write target is a real invariant.
-5. **Slice & route**: prefer **vertical tracer bullets** (thin end-to-end verifiable slices sized to finish in one fresh context window) over horizontal layer-by-layer plans. Route large or contested designs to [`patpat-arena`](../patpat-arena/SKILL.md); keep smaller local changes on the bounded-change path.
+5. **Slice & route**: prefer **vertical tracer bullets** (thin end-to-end verifiable slices sized to finish in one fresh context window) over horizontal layer-by-layer plans. Route large or contested designs to `patpat-run` (arena mode); keep smaller local changes on the bounded-change path.
 
 **Prototype first:** when an observable experiment can settle a fork (latency, integration, failure mode, ergonomics), run the [prototype playbook](../patpat-loop/playbooks/prototype.md) in an isolated disposable scratch area and recommend from evidence instead of guessing. Escalate to the user only for product preferences, authority boundaries, or irreversible trade-offs.
 

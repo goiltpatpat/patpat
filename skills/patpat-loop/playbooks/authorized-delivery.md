@@ -24,7 +24,7 @@ Read preserve safety, [proof over proxy](../principles/proof-over-proxy.md), and
 Use when the user names `land` or `merge` for a stack (`S1`–`S6`; other numbers refer above). Four bindings apply after each merge:
 - **Provider checks bind to head:** required checks must pass on each PR's current head SHA.
 - **Local receipts bind to content where allowed:** `run_state.py` receipts carry per [delivery proof](../../patpat-run/references/delivery-proof.md) (equal tree + proven ancestor); `program_state.py` verdicts bind to exact commit (never carry). Patch-id equality and retargeting carry nothing.
-- **Non-author execution proof:** each landed PR needs a required provider check whose base-read path filter covers its changed paths, or a verify receipt from a non-author/non-reviewer actor (e.g., [`patpat-verifier`](../../patpat-verifier/SKILL.md) or [swarm](swarm.md) lane).
+- **Non-author execution proof:** each landed PR needs a required provider check whose base-read path filter covers its changed paths, or a verify receipt from a non-author/non-reviewer actor (e.g., [`patpat-verify`](../../patpat-verify/SKILL.md) or [swarm](swarm.md) lane).
 - **Scoped authority:** covers merging the named stack; updating branches requires explicit naming in the same un-retracted request and covers only non-force trunk merges into same-repo branches (rebase/restack/force-push requires step 7 approval).
 
 S1. **Resolve stack from provider:** [`discover_pr_stack.py`](../../patpat-ship/scripts/discover_pr_stack.py) on native stacks (never infer from branch names); user names non-native chains bottom-to-top.

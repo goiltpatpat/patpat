@@ -117,7 +117,7 @@ Schema 2 viewer capabilities:
 
 ## Architecture comparison
 
-`compare` (also named `delta`) compares two checked architecture HTMLs by stable IDs/facts, emitting `<slug>.delta.{json,html,receipt.json}` with `added`, `removed`, `changed`, `moved`, `rerouted`, layer/within-layer positions, and receipt-bound before/after SVG snapshots (single-read snapshot, static HTML + hash-pinned local stylesheet). Does not infer impact, risk, compatibility, runtime behavior, or merge safety (use `patpat-impact`).
+`compare` (also named `delta`) compares two checked architecture HTMLs by stable IDs/facts, emitting `<slug>.delta.{json,html,receipt.json}` with `added`, `removed`, `changed`, `moved`, `rerouted`, layer/within-layer positions, and receipt-bound before/after SVG snapshots (single-read snapshot, static HTML + hash-pinned local stylesheet). Does not infer impact, risk, compatibility, runtime behavior, or merge safety (use `patpat-inspect` blast-radius mode).
 
 ## Cleanup
 

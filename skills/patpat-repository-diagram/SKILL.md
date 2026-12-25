@@ -16,7 +16,7 @@ Route rule-checking, state reachability, TLA+/TLC statecharts, or saved `patpat-
 
 ## Scope and route
 
-Create diagrams only; route prose explanations to `patpat-inspect`, downstream risk to `patpat-impact`, and code edits to engineering skills.
+Create diagrams only; route prose explanations and downstream blast-radius analysis to `patpat-inspect`, and code edits to engineering skills.
 
 | Type | Use for |
 | --- | --- |

@@ -15,7 +15,7 @@ Create a durable project-local formal-verification skill and suite only when lat
 3. Record with zero placeholders: claim and harm, covered paths and functions, code-to-model mapping, action granularity, property, bounds, assumptions, tool identity, exact command, failure interpretation, limitations, and last synchronized commit.
 4. Include a targeted mutant for every claimed user-facing property. For auxiliary model-consistency invariants, label their role and either provide a targeted mutant or explain why they add no independent product claim.
 5. When claiming correspondence to implementation behavior, apply a scratch source mutation in an isolated copy or worktree and show the real-code checks catch it. Restore or discard each scratch mutation and rerun the unchanged check. Never mutate live source; if safe isolation is unavailable, report source-mutation evidence as `INCONCLUSIVE`.
-6. Run the repository's skill validator and evaluate one prompt that routes here plus a neighboring prompt that belongs to [`patpat-verifier`](../../patpat-verifier/SKILL.md). Structural discovery alone does not prove prompt-time routing.
+6. Run the repository's skill validator and evaluate one prompt that routes here plus a neighboring prompt that belongs to [`patpat-verify`](../../patpat-verify/SKILL.md). Structural discovery alone does not prove prompt-time routing.
 
 ## Bug ledger contract
 

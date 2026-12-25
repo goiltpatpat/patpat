@@ -39,5 +39,5 @@ Use `import_graph.py` only for explicit dependency-map requests.
   - `--public-source-links`: Opt-in; sends direct unauthenticated GitHub requests (no proxy/Git credentials) and emits links only for evidence matching the exact committed snapshot.
   - `--no-browser`: Use only when the browser gate cannot or should not run, and report browser behavior as unverified.
 - **Browser inspection**: When interaction is requested and a browser is available, open the final artifact, exercise requested controls, and inspect the screenshot separately. A render receipt proves load and captured layout, not semantic accuracy or interaction behavior.
-- **Comparison (`compare`)**: Use only to inspect structural changes between prior architecture artifacts; it does not infer runtime impact, risk, compatibility, or merge safety (route downstream risk to [`patpat-impact`](../../patpat-impact/SKILL.md)).
+- **Comparison (`compare`)**: Use only to inspect structural changes between prior architecture artifacts; it does not infer runtime impact, risk, compatibility, or merge safety (route downstream risk to [`patpat-inspect`](../../patpat-inspect/SKILL.md) (blast-radius mode)).
 - **Cleanup**: Remove temporary specs, screenshots, receipts, and preview servers unless requested.

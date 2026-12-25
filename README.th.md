@@ -31,7 +31,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | --- | --- |
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | แกนกลางของวิจารณญาณ ความปลอดภัย กฎเกณฑ์เกี่ยวกับ Git และหลักฐานเชิงประจักษ์ที่ทุกเส้นทางต้องปฏิบัติตาม |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | แนวทางการตัดสินใจสำหรับสถานการณ์เฉพาะ: การแก้บั๊ก, การทำ migration, การส่งมอบ PR, ปัญหาประสิทธิภาพถดถอย, การรับช่วงต่องานในเซสชัน |
-| [Skills](#เลือก-skill-ที่เหมาะสม) | จุดเริ่มต้นการทำงานที่โฟกัส 30 รูปแบบ ตั้งแต่การอ่านวิเคราะห์อย่างเดียว ไปจนถึงการตรวจ statechart และการส่งมอบงาน |
+| [Skills](#เลือก-skill-ที่เหมาะสม) | จุดเริ่มต้นการทำงานที่โฟกัส 25 รูปแบบ ตั้งแต่การอ่านวิเคราะห์อย่างเดียว ไปจนถึงการตรวจ statechart และการส่งมอบงาน |
 | Evidence | เครื่องมือแบบ Deterministic ที่ Agent เชื่อถือได้มากกว่าข้อสรุปของตัวเอง: เครื่องจักรสถานะสำหรับงานยาว (durable-run state machine), ตัวตรวจแผน/CI/Automation (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 ระดับ AST (`unslop_ast_check.py`), assignment fencing, การพิสูจน์ด้วย TLA+/TLC และ Lean 4, และรายงานที่ผูกใบเสร็จกับ exact head |
 | Host adapters | ส่วนเชื่อมต่อแบบบางสำหรับแต่ละโฮสต์ ไม่มีการกำหนดพฤติกรรมใหม่หรือให้สิทธิ์อำนาจเพิ่มเติมโดยพลการ |
 
@@ -167,7 +167,7 @@ REVIEW -> LEARN? -> เสนอและรอการอนุมัติ ->
 ทักษะการวาดแผนภาพ (diagram) และ statechart ทำงานร่วมกันเป็นคู่: แผนภาพวงจรชีวิตสามารถใช้เป็นจุดเริ่มต้นสร้าง statechart ด้วย label เดียวกัน และเมื่อพบกฎที่ถูกละเมิด จะส่งผลกลับมายังแผนภาพเป็นเรื่องราวแบบนำทางที่ระบุจุดที่ flow ผิดพลาด
 
 <details>
-<summary>ดูรายการ Skill ทั้งหมด 30 รายการ (แยกตามเฟสงานและวิธีเรียกใช้)</summary>
+<summary>ดูรายการ Skill ทั้งหมด 25 รายการ (แยกตามเฟสงานและวิธีเรียกใช้)</summary>
 
 Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภายใต้ [`skills/`](skills/) เพื่อให้ทุกโฮสต์ค้นพบได้ตรงกัน ตารางด้านล่างจัดกลุ่มตาม **เฟสของกระบวนการทำงาน (Workflow Phase)** และ **นโยบายการเรียกใช้ (Invocation)** (`Model-invoked` สามารถโหลดจากคำขอภาษาธรรมดาบนโฮสต์ที่รองรับ; `Explicit-only` ตั้งค่า `disable-model-invocation: true` และต้องเรียกใช้ด้วยชื่อโดยตรง)
 
@@ -184,7 +184,6 @@ Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภา
 | --- | --- | --- |
 | [`patpat-inspect`](skills/patpat-inspect/SKILL.md) | Model-invoked | อธิบาย ตรวจสอบ (audit) หรือวินิจฉัยพฤติกรรมโค้ดโดยไม่แก้ไขไฟล์ |
 | [`00-workspace-mapper`](skills/00-workspace-mapper/SKILL.md) | Explicit-only | สร้างหรืออัปเดตดัชนีหลักฐานของ workspace ที่ `.patpat/context-graph.json` |
-| [`patpat-impact`](skills/patpat-impact/SKILL.md) | Explicit-only | ไล่ตรวจสอบและพิสูจน์ผลกระทบ (blast radius) และสัญญาปลายน้ำโดยไม่แก้ไขไฟล์ |
 | [`patpat-plan`](skills/patpat-plan/SKILL.md) | Explicit-only | ออกแบบและจัดลำดับเฟสงานที่พิสูจน์หักล้างได้โดยยังไม่ลงมือทำจริง |
 | [`patpat-architect`](skills/patpat-architect/SKILL.md) | Explicit-only | สรุปสถาปัตยกรรม การย้ายระบบ และสัญญาก่อนเขียนโค้ด หรือสแกนโอกาสปรับปรุงแบบอ่านอย่างเดียว |
 | [`patpat-interrogate`](skills/patpat-interrogate/SKILL.md) | Explicit-only | ท้าทายสถาปัตยกรรม การออกแบบ และการเปลี่ยนแปลงจากมุมมองเชิงปรปักษ์โดยไม่แก้ไขไฟล์ |
@@ -195,19 +194,15 @@ Skill ทั้งหมดจัดเก็บแบบแบน (flat) ภา
 | --- | --- | --- |
 | [`patpat-change`](skills/patpat-change/SKILL.md) | Explicit-only | พัฒนาฟีเจอร์ รีแฟกเตอร์เฉพาะจุด หรือแก้บั๊กที่รู้สาเหตุแล้วพร้อมหลักฐานชัดเจน |
 | [`patpat-debug`](skills/patpat-debug/SKILL.md) | Explicit-only | สร้างซ้ำบั๊ก พิสูจน์สาเหตุที่แท้จริง และแก้ไขพร้อมหลักฐานรันไทม์ |
-| [`patpat-perf`](skills/patpat-perf/SKILL.md) | Explicit-only | วินิจฉัยประสิทธิภาพถดถอยหรือปรับปรุงค่าตัวเลขเทียบกับเกณฑ์ฐานที่วัดเทียบกันได้ |
 | [`patpat-game-builder`](skills/patpat-game-builder/SKILL.md) | Explicit-only | สร้างชิ้นส่วนเกมที่เล่นได้จริง และพิสูจน์กฎกับเส้นทางการเล่นจริง |
 | [`patpat-run`](skills/patpat-run/SKILL.md) | Explicit-only | ขับเคลื่อน บันทึก checkpoint สานต่อ หรือรับช่วงงานหลายเฟสผ่าน state machine แบบ deterministic |
 | [`patpat-engineer`](skills/patpat-engineer/SKILL.md) | Explicit-only | ปฏิบัติงานย่อยเฉพาะส่วนที่ได้รับมอบหมายภายใต้ขอบเขตและสัญญาพิสูจน์ชัดเจน |
-| [`patpat-arena`](skills/patpat-arena/SKILL.md) | Explicit-only | แข่งขันแนวทางที่แยกกันจากโจทย์เดียวกัน แล้วสังเคราะห์และพิสูจน์ผลลัพธ์ 1 เดียว |
-| [`patpat-swarm`](skills/patpat-swarm/SKILL.md) | Explicit-only | กระจายงานย่อยหรือการแข่งขันแบบคู่ขนาน แล้วส่งรายงานสรุปรวม 1 ฉบับ |
 
 #### Verify & Review (พิสูจน์และรีวิว)
 
 | Skill | การเรียกใช้ | วัตถุประสงค์ |
 | --- | --- | --- |
 | [`patpat-verify`](skills/patpat-verify/SKILL.md) | Explicit-only | พิสูจน์ข้ออ้างบนชิ้นงานหลักหรือพื้นผิวผู้ใช้จริง |
-| [`patpat-verifier`](skills/patpat-verifier/SKILL.md) | Explicit-only | สร้างหรือดูแลรักษาตัวตรวจสอบเฉพาะของโปรเจกต์ที่รันทดสอบระบบจริง |
 | [`patpat-formal-verify`](skills/patpat-formal-verify/SKILL.md) | Explicit-only | สร้างหรือดูแลรักษาชุดตรวจสอบโมเดลแบบ formal สำหรับเงื่อนไขสถานะหรือ concurrency ที่สำคัญ |
 | [`patpat-review`](skills/patpat-review/SKILL.md) | Explicit-only | ท้าทายการเปลี่ยนแปลง diff และหลักฐานอย่างเป็นอิสระโดยไม่แก้ไขไฟล์ |
 | [`patpat-unslop`](skills/patpat-unslop/SKILL.md) | Explicit-only | ตัดเนื้อหาส่วนเกินออกจากเอกสารวิศวกรรม ข้อความ PR และ diff |

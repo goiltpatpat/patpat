@@ -61,14 +61,16 @@ Route to earliest unresolved decision ([route catalog](references/route-catalog.
 
 | Intent | Route | Skill | Playbook |
 | --- | --- | --- | --- |
-| Question, audit, diagnosis | `inspect` | `../patpat-inspect/SKILL.md` | `playbooks/investigation.md` |
-| Defect with fix | `debug` | `../patpat-debug/SKILL.md` | `playbooks/defect.md` |
-| Bounded feature/edit | `change` | `../patpat-change/SKILL.md` | `playbooks/bounded-change.md` |
-| Architecture, schema, security | `architect` | `../patpat-architect/SKILL.md` | `playbooks/architecture-change.md` |
-| Proof of claim/artifact | `verify` | `../patpat-verify/SKILL.md` | Workflow directly |
-| Independent diff/proof review | `review` | `../patpat-review/SKILL.md` | `playbooks/independent-review.md` |
-| Commit, PR, publish, deploy | `ship` | `../patpat-ship/SKILL.md` | `playbooks/authorized-delivery.md` |
-| Durable multi-phase, PR stack | `run` | `../patpat-run/SKILL.md` | `playbooks/multi-phase-run.md` |
+| Question, audit, diagnosis, blast radius | `inspect` | `../patpat-inspect/SKILL.md` | `playbooks/investigation.md` |
+| Defect with repro & fix | `debug` | `../patpat-debug/SKILL.md` | `playbooks/defect.md` |
+| Bounded feature, refactor, perf (100x) | `change` | `../patpat-change/SKILL.md` | `playbooks/bounded-change.md` |
+| Architecture, schema, security, grilling | `architect` | `../patpat-architect/SKILL.md` | `playbooks/architecture-change.md` |
+| Proof, live UI, Feature Map / verifier | `verify` | `../patpat-verify/SKILL.md` | Workflow directly |
+| Independent diff/proof review, anti-slop | `review` | `../patpat-review/SKILL.md` | `playbooks/independent-review.md` |
+| Commit, PR, publish, deploy, CI/CD | `ship` | `../patpat-ship/SKILL.md` | `playbooks/authorized-delivery.md` |
+| Durable multi-phase, PR stack, swarm/arena | `run` | `../patpat-run/SKILL.md` | `playbooks/multi-phase-run.md` |
+
+Recurring defect class (`>=2x` in session/diff): propose one structural guard via `patpat-learn` (`lint`/`type`/`test`, never prose-only).
 
 ## Run the graph
 
