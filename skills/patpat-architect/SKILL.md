@@ -34,7 +34,7 @@ Read repository truth, [prompt elevation](../patpat-loop/references/prompt-eleva
 
 ## Deep Modules & Layering
 
-Prefer deep modules (narrow interface hiding substantial mechanics behind a testable, swappable seam) and keep dependencies pointing inward: **Domain Core** (pure entities, state transitions, invariants — no framework or I/O) ← **Application Services** (use cases, orchestration) ← **Adapters** (CLI, HTTP/API, storage, external providers).
+Prefer deep modules (narrow interface hiding substantial mechanics behind a testable, swappable seam) and keep dependencies pointing inward: **Domain Core** (pure entities, state transitions, invariants — no framework or I/O) ← **Application Services** (use cases, orchestration) ← **Adapters** (CLI, HTTP/API, storage, external providers). Apply two falsifiable seam tests: (1) **The Deletion Test** (*imagine deleting the module; if complexity vanishes, it was a pass-through; if complexity reappears across N callers, it earns its keep*) and (2) **Real-Seam Rule** (*one adapter means a hypothetical seam; two adapters mean a real one*).
 
 ## Deliverables & Discovery
 

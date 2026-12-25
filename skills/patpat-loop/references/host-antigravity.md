@@ -32,9 +32,11 @@ Proactively pick the strongest Antigravity surface without waiting to be named (
 
 A worker's report is a candidate; verify it yourself before reporting.
 
-## Sticky mode and hooks
+## Hooks (Zero-Nagging Precision Gates)
 
-The `PreInvocation` hook (`hooks/scripts/patpat_loop_state.py --format antigravity`) persists sticky mode across attachment-prefixed and line-start `/patpat` invocations, skips empty background wakeups, injects `STICKY_CONTEXT_COMPACT` on neutral turns, emits targeted prompt signals (`debug`, `perf`, `ui`, `delivery` on explicit delivery verbs—never bare URLs) and workspace signals (`ui`, `craft`, `review`, `learn`), triggers the circuit breaker only on real dirty-tree churn or consecutive `debug` turns (not perf slogans), preserves churn counts across mid-session `/patpat` re-activations, and restores `STICKY_CONTEXT` after compaction (`lastInitialNumSteps` drop). Note `PLUGIN_DATA` (and host equivalents `GROK_PLUGIN_DATA`/`CLAUDE_PLUGIN_DATA`) are injected into hooks only (absent in `run_command`), so `--clear` reports `{"cleared": 0, "reason": "no_plugin_data_env"}` there; natural-language opt-out stops immediately and `/patpat off` clears hook state directly. A trusted receipt exists only when injected; otherwise report `current-turn-only` after restart.
+Patpat uses **no `PreInvocation` sticky hook** (zero per-model-call overhead and zero 30-day session persistence). Root `hooks.json` registers two lightweight deterministic hooks:
+- **`patpat-safety-guard` (`PreToolUse`)**: 0%-FP seatbelt blocking irreversible actions (direct plugin-cache edits, `git push --force`, `reset --hard`, `clean -f`, `commit --no-verify`, `gh pr merge --auto`, repo-scoped P1 attribution) and emitting `force_ask` for catastrophic `rm -rf` or production publish/deploy commands. Read-only Python/inspection scripts are never blocked.
+- **`patpat-stop-gate` (`Stop`)**: 0 ms mid-turn; fires once at turn end (`continuationActive` enforces max-1 bounce; ~2 ms no-op on subagents, ordinary non-`/patpat` chats, and read-only turns). Deterministically checks modified `.py`/`.json` syntax, stale verify bluffs (`C3`), missing or `429`-failed cold-context reviews on sensitive/multi-file edits, and `/login` theatre UI verification.
 
 ## Delivery
 

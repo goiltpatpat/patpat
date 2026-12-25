@@ -26,9 +26,11 @@ Read this once per session when the host is Claude Code (CLI, desktop, IDE, or `
 
 A worker's report is a candidate; verify it yourself before reporting.
 
-## Sticky mode and hooks
+## Hooks (Zero-Nagging Precision Gates)
 
-The bundled `UserPromptSubmit` hook was observed dispatching on Claude Code 2.1.296 and 2.1.319 with `--plugin-dir`: an activating prompt returns `hookSpecificOutput.additionalContext` in the same session. The `SessionStart` (`resume|compact`) hook has not been observed. A trusted receipt is present only when that context appears in your session. Otherwise report `current-turn-only` after a restart, as the loop requires.
+Patpat uses **no `UserPromptSubmit` or `SessionStart` sticky prose hook**. `hooks/hooks.json` registers two deterministic hooks:
+- **`PreToolUse` (`patpat_safety_guard.py`)**: 0%-FP seatbelt (`deny` via exit 2 on irreversible git/cache/P1 actions; `permissionDecision: "ask"` on catastrophic deletes or prod publish/deploy).
+- **`Stop` (`patpat_stop_gate.py`)**: Task-scoped turn-end auditor (exit 2 at most once via `stop_hook_active`, 0 ms mid-turn, no-op on non-`/patpat` chats) checking syntax, stale verify bluffs, dropped/failed high-risk reviews, and unverified UI claims.
 
 ## Delivery
 

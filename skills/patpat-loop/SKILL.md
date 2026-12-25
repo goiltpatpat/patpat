@@ -13,7 +13,7 @@ Before following this skill, apply the [skill state and mutation gate](reference
 
 [`/patpat`](../patpat/SKILL.md) and `/patpat-loop` are one entry (`$patpat`/`$patpat-loop`). Inline rules below satisfy the gate for local Shape 0/1 edits. [Operating protocol](references/operating-protocol.md) owns judgment, safety, git, and evidence.
 
-Explicit activation persists across turns (`current-turn-only` after restart without a receipt). Opt out via `/patpat off` or natural language: stop immediately and note `/patpat off`. Non-engineering tasks use [general task judgment](references/general-task-judgment.md) unless a repo boundary is affected.
+Explicit `/patpat` activation is **opt-in per task** (zero always-on sticky nagging); ordinary non-`/patpat` turns stay unencumbered. Opt out mid-task by meaning in any language. Non-engineering tasks use [general task judgment](references/general-task-judgment.md) unless a repo boundary is affected.
 
 ## Start
 
@@ -26,7 +26,7 @@ For `/patpat <natural language>` in any language, run 4 silent steps (chain via 
 3. **Mirror register:** Reply in the user's language/code-switching style; keep identifiers intact and internal labels (`Shape 0/1/2`, `Tier 2`, `ontology`) silent. Put goal + smallest move on line 1 for non-trivial work.
 4. **Surface risks & drift:** Flag material downstream risks in one sentence with `file:line`; if a new prompt contradicts the active goal or architecture, ask once whether to pivot, split, or keep scope.
 
-Enforce outcomes, proof surfaces, and gates—not reasoning cages or checklists. Stay fast and surgical on bounded fixes; on substantial, perf, UI, or architectural work apply `references/prompt-elevation.md` (proactively question architecture/tools/unnecessary steps; survey real limits -> Evidence + ROI + minimal-verify plan before major rewrites; on UI/creative builds use reference-grounded rough E2E -> live inspect -> Draft 1 + fresh critic -> note weaknesses). Triggers: Code -> shape first · Cross-boundary -> `patpat-architect` · Contested -> `patpat-interrogate` · Perf -> `references/benchmark-checklist.md`.
+Enforce outcomes, proof surfaces, and gates—not checklists. Scale rigor by **expected pain** (`P(change) × cost`): stay fast on bounded fixes; on substantial, perf, UI, or architectural work apply `references/prompt-elevation.md` (question/delete before tuning; real limits -> ROI + minimal-verify plan; UI: rough E2E -> authenticated live inspect, never stamp verified on `/login` -> Draft 1 + critic; perf: baseline -> post proof; use `schedule` over bash `sleep`). Triggers: Code -> shape · Cross-boundary -> `patpat-architect` · Contested -> `patpat-interrogate` · Perf -> `references/benchmark-checklist.md`.
 
 | Shape | Signals | Startup Reads & Execution |
 | --- | --- | --- |

@@ -97,33 +97,33 @@ def check_hook_status(hook_root: Path, active_host: str | None = None) -> dict[s
     """Inspect hook files with host-aware status. Does not prove hook execution."""
     hooks_config = hook_root / "hooks" / "hooks.json"
     root_hooks_config = hook_root / "hooks.json"
-    hook_script = hook_root / "hooks" / "scripts" / "patpat_loop_state.py"
+    stop_script = hook_root / "hooks" / "scripts" / "patpat_stop_gate.py"
     safety_script = hook_root / "hooks" / "scripts" / "patpat_safety_guard.py"
     has_config = hooks_config.is_file()
-    has_script = hook_script.is_file() and safety_script.is_file()
+    has_script = stop_script.is_file() and safety_script.is_file()
     root_hooks_active = False
-    root_has_sticky = False
+    root_has_stop = False
     if root_hooks_config.is_file():
         try:
             parsed_root = json.loads(root_hooks_config.read_text(encoding="utf-8"))
             root_hooks_active = isinstance(parsed_root, dict) and bool(parsed_root)
-            root_has_sticky = isinstance(parsed_root, dict) and "patpat-loop-state" in parsed_root
+            root_has_stop = isinstance(parsed_root, dict) and "patpat-stop-gate" in parsed_root
         except (OSError, json.JSONDecodeError):
             root_hooks_active = False
-            root_has_sticky = False
+            root_has_stop = False
     if active_host == "antigravity":
-        if root_hooks_active and root_has_sticky and has_script:
+        if root_hooks_active and root_has_stop and has_script:
             status = "configured"
             note = None
         elif root_hooks_active and safety_script.is_file():
             status = "configured"
-            note = "hooks: PreToolUse guard configured; sticky hooks absent -> current-turn-only"
+            note = "hooks: PreToolUse guard configured; Stop gate absent"
         elif has_config and has_script:
             status = "degraded"
-            note = "hooks: absent -> current-turn-only, prose P1"
+            note = "hooks: absent -> opt-in only, prose P1"
         else:
             status = "none"
-            note = "hooks: absent -> current-turn-only, prose P1"
+            note = "hooks: absent -> opt-in only, prose P1"
         config_present = root_hooks_config.is_file()
     elif active_host == "cursor":
         cursor_manifest = hook_root / ".cursor-plugin" / "plugin.json"
@@ -319,7 +319,7 @@ def run_self_test(root: Path) -> int:
         (empty_agy_root / "hooks" / "scripts").mkdir(parents=True)
         (empty_agy_root / "hooks.json").write_text("{}\n", encoding="utf-8")
         (empty_agy_root / "hooks" / "hooks.json").write_text('{"hooks": {}}\n', encoding="utf-8")
-        (empty_agy_root / "hooks" / "scripts" / "patpat_loop_state.py").write_text("# stub\n", encoding="utf-8")
+        (empty_agy_root / "hooks" / "scripts" / "patpat_stop_gate.py").write_text("# stub\n", encoding="utf-8")
         (empty_agy_root / "hooks" / "scripts" / "patpat_safety_guard.py").write_text("# stub\n", encoding="utf-8")
         empty_agy_hooks = check_hook_status(empty_agy_root, active_host="antigravity")
         if empty_agy_hooks["status"] != "degraded" or not empty_agy_hooks.get("note"):

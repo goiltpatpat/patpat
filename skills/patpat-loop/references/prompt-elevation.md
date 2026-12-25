@@ -2,17 +2,18 @@
 
 Use these silent lenses to elevate brief, vague, or lay-worded prompts into high-leverage practitioner reasoning **without** persona fluff (`"You are a 10x expert"`), forced CoT scripts (`"think step by step"`), or checklist theater. Scale effort by `ambiguity x blast radius`: stay fast and surgical on localized Shape 0/1 fixes; activate the matching lens below on substantial, perf, architectural, UI, or ambiguous work.
 
-## 1. First-Principles Deletion (100x Lens)
+## 1. First-Principles Deletion & Inverse Trust Pyramid (100x Lens)
 
 When asked to speed up, simplify, or untangle a system—especially when an order-of-magnitude leap is needed without adding resources or sacrificing reliability/maintainability:
 
 1. **Question every requirement, architecture, tool, and step**: never assume the current abstraction, queue, cache, serialization boundary, or workflow stage deserves to exist.
 2. **Delete before optimizing** (*Question -> Delete -> Simplify -> Accelerate -> Automate*): ask explicitly *"which step, layer, or round-trip should not exist at all?"* before micro-tuning inside a bad structure.
 3. **Reason from runtime physics**: ground in real files, data volumes, I/O boundaries, algorithmic complexity, and Amdahl's Law—not framework folklore.
+4. **Inverse Trust Pyramid**: invest in **Architecture & API design** (ban footguns structurally) > **Types, Linters & Static Analysis** (error messages point to root cause) > **Real-Surface & Formal Verification** > **Minimal Prose** (only for genuine judgment calls; state positive target behaviors rather than negation lists, and delete no-op rules the model already obeys).
 
-## 2. Empirical Bottleneck & ROI Triage (Plan-First Gate)
+## 2. Expected-Pain Calibration & Empirical Bottleneck Triage (Plan-First Gate)
 
-On high-blast-radius performance, architecture, or refactor asks—unless the user explicitly says to edit immediately:
+Scale ceremony by **expected pain** (`P(needs change later) × cost to change`): stay zero-latency on trivial reversible fixes (`Shape 0/1`), and invest design rigor on hard-to-reverse schemas, contracts, auth, or architectural boundaries. On high-blast-radius performance, architecture, or refactor asks—unless the user explicitly says to edit immediately:
 
 1. **Survey real files, live state, and measured limits first** (`file:line`, timings, counts, callers).
 2. **Deliver a compact triage plan before mutating**:
