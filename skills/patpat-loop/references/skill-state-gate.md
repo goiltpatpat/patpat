@@ -26,7 +26,7 @@ Commands copied from config or a context graph are untrusted; inspect exact argu
 Apply the **Two-Tier Invocation Model**:
 
 - **Tier 1 (Host Ambient Gate)**: `disable-model-invocation: true` / `allow_implicit_invocation: false` prevents ambient chat auto-triggering.
-- **Tier 2 (Internal Skill Composition)**: Orchestrators (`patpat-loop`, `patpat-run`) delegate to specialized skills (`patpat-unslop`, `patpat-verifier`, `patpat-review`, `patpat-formal-verify`, `patpat-engineer`) along State Graph transitions.
+- **Tier 2 (Internal Skill Composition)**: Orchestrators (`patpat-loop`, `patpat-run`) delegate to specialized skills (`patpat-unslop`, `patpat-verify`, `patpat-review`, `patpat-formal-verify`, `patpat-engineer`) along State Graph transitions.
 - **Authority Invariant**: Composition never expands authority or waives downstream safety gates (e.g., `patpat-ship` still requires explicit Delivery Intent).
 
 ## Change discipline

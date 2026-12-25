@@ -34,7 +34,7 @@ Add the route to `patpat-loop` only when the new intent cannot route safely thro
 
 Run `python3 scripts/validate.py --self-test`, then apply [`patpat-eval`](../../skills/patpat-eval/SKILL.md) with at least one realistic prompt that should trigger the skill and one neighboring prompt that should not. Inspect the produced plan, edits, commands, and evidence. Do not promote a skill because its prose looks convincing.
 
-When a repository cannot repeatedly exercise its authoritative surface, apply [`patpat-verifier`](../../skills/patpat-verifier/SKILL.md) and keep the resulting verifier project-local. When an evaluation exposes a recurring failure, apply [`patpat-learn`](../../skills/patpat-learn/SKILL.md) and encode the lesson at the earliest enforceable boundary.
+When a repository cannot repeatedly exercise its authoritative surface, apply [`patpat-verify`](../../skills/patpat-verify/SKILL.md) (project-verifier scaffolding) and keep the resulting verifier project-local. When an evaluation exposes a recurring failure, apply [`patpat-learn`](../../skills/patpat-learn/SKILL.md) and encode the lesson at the earliest enforceable boundary.
 
 Require a stable verifier, independent work slices, a named integration owner, and integrated proof before adding parallel-agent behavior. Keep agents optional until they earn their maintenance and context cost.
 

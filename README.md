@@ -31,7 +31,7 @@ Protocol -> Playbooks -> Skills -> Evidence -> Host Adapters
 | --- | --- |
 | [Operating protocol](skills/patpat-loop/references/operating-protocol.md) | One spine of judgment, safety, authority, and evidence rules that every route follows. |
 | [Playbooks](skills/patpat-loop/references/route-catalog.md) | Decision paths for specific situations: a defect, a migration, a PR handoff, a performance regression, a session takeover. |
-| [Skills](#choose-a-skill) | 30 focused entry points, from read-only inspection to checked statecharts and delivery. |
+| [Skills](#choose-a-skill) | 25 focused entry points, from read-only inspection to checked statecharts and delivery. |
 | Evidence | Deterministic tools the agent can trust over its own summary: a durable-run state machine, plan/program/CI/automation validators (`verify_plan.py`, `verify_cicd.py`, `verify_automation.py`), Floor Guard v2 AST checks (`unslop_ast_check.py`), assignment fencing, TLA+/TLC and Lean 4 formal checks, and exact-head receipt-bound reports. |
 | Host adapters | Thin packaging for each host. They never redefine behavior or grant authority. |
 
@@ -167,7 +167,7 @@ REVIEW -> LEARN? -> propose and wait for approval -> approved edit -> VERIFY -> 
 The diagram and statechart skills work as a pair: a lifecycle diagram can seed a statechart with the same labels, and a broken rule returns to the diagram as a guided story that marks where the flow goes wrong.
 
 <details>
-<summary>All 30 skills (by workflow phase and invocation)</summary>
+<summary>All 25 skills (by workflow phase and invocation)</summary>
 
 Skills stay flat under [`skills/`](skills/) for host discovery. Every row below lists both its **workflow phase** and **invocation policy** (`Model-invoked` can load from plain-language prompts on supported hosts; `Explicit-only` sets `disable-model-invocation: true` and must be called by name).
 
@@ -184,7 +184,6 @@ Skills stay flat under [`skills/`](skills/) for host discovery. Every row below 
 | --- | --- | --- |
 | [`patpat-inspect`](skills/patpat-inspect/SKILL.md) | Model-invoked | Explain, audit, or diagnose repository behavior without editing. |
 | [`00-workspace-mapper`](skills/00-workspace-mapper/SKILL.md) | Explicit-only | Write or refresh a compact workspace index at `.patpat/context-graph.json`. |
-| [`patpat-impact`](skills/patpat-impact/SKILL.md) | Explicit-only | Trace and prove downstream blast radius and contract impact without editing. |
 | [`patpat-plan`](skills/patpat-plan/SKILL.md) | Explicit-only | Sequence falsifiable multi-phase work without implementing it. |
 | [`patpat-architect`](skills/patpat-architect/SKILL.md) | Explicit-only | Settle architecture, migrations, and contracts before coding, or run an opportunity scan. |
 | [`patpat-interrogate`](skills/patpat-interrogate/SKILL.md) | Explicit-only | Challenge architecture, designs, and changes from adversarial perspectives without editing. |
@@ -195,19 +194,15 @@ Skills stay flat under [`skills/`](skills/) for host discovery. Every row below 
 | --- | --- | --- |
 | [`patpat-change`](skills/patpat-change/SKILL.md) | Explicit-only | Implement one bounded feature, localized refactor, or known-cause fix with proof. |
 | [`patpat-debug`](skills/patpat-debug/SKILL.md) | Explicit-only | Reproduce a defect, prove its root cause, and fix it with runtime evidence. |
-| [`patpat-perf`](skills/patpat-perf/SKILL.md) | Explicit-only | Diagnose a resource regression or drive sustained numeric optimization against a baseline. |
 | [`patpat-game-builder`](skills/patpat-game-builder/SKILL.md) | Explicit-only | Build a playable game slice and verify rules and a real playthrough. |
 | [`patpat-run`](skills/patpat-run/SKILL.md) | Explicit-only | Drive, checkpoint, resume, or take over multi-phase work via a deterministic state machine. |
 | [`patpat-engineer`](skills/patpat-engineer/SKILL.md) | Explicit-only | Execute one delegated implementation slice for a named integration owner. |
-| [`patpat-arena`](skills/patpat-arena/SKILL.md) | Explicit-only | Compete isolated attempts at one brief and verify one synthesized result. |
-| [`patpat-swarm`](skills/patpat-swarm/SKILL.md) | Explicit-only | Fan out isolated workers across slices or races and return one aggregated report. |
 
 #### Verify & Review
 
 | Skill | Invocation | Purpose |
 | --- | --- | --- |
 | [`patpat-verify`](skills/patpat-verify/SKILL.md) | Explicit-only | Prove a claim against its authoritative artifact or real user surface. |
-| [`patpat-verifier`](skills/patpat-verifier/SKILL.md) | Explicit-only | Create or maintain a project-local verifier for real-system behavior. |
 | [`patpat-formal-verify`](skills/patpat-formal-verify/SKILL.md) | Explicit-only | Create or maintain a project-local formal verification suite for costly invariants. |
 | [`patpat-review`](skills/patpat-review/SKILL.md) | Explicit-only | Independently challenge an implementation, diff, and its evidence without editing. |
 | [`patpat-unslop`](skills/patpat-unslop/SKILL.md) | Explicit-only | Cut filler and superficial patterns from engineering docs, PR text, and diffs. |

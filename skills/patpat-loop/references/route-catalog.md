@@ -17,16 +17,16 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 | Explain why code reached its current shape | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Rationale forensics](../playbooks/rationale-forensics.md) |
 | Build or extend a playable game | [`patpat-game-builder`](../../patpat-game-builder/SKILL.md) | [Build slice](../../patpat-game-builder/playbooks/build-playable-slice.md); [diagnose](../../patpat-game-builder/playbooks/diagnose-gameplay.md), [verify playthrough](../../patpat-game-builder/playbooks/verify-playthrough.md), [visual iteration](../../patpat-game-builder/playbooks/visual-iteration.md) |
 | Draw an interactive architecture or workflow visual | [`patpat-repository-diagram`](../../patpat-repository-diagram/SKILL.md) | Explicit request only; brief-only or repo-backed |
-| Analyze blast radius or downstream regressions | [`patpat-impact`](../../patpat-impact/SKILL.md) | [Blast radius](../playbooks/blast-radius.md) |
-| Fix a one-off latency, CPU, memory, or throughput regression | [`patpat-perf`](../../patpat-perf/SKILL.md) | [Performance](../playbooks/performance.md) |
-| Drive sustained improvement on one numeric metric | [`patpat-perf`](../../patpat-perf/SKILL.md) | [Metric hillclimb](../playbooks/metric-hillclimb.md) |
+| Analyze blast radius or downstream regressions | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Blast radius](../playbooks/blast-radius.md) |
+| Fix a one-off latency, CPU, memory, or throughput regression | [`patpat-change`](../../patpat-change/SKILL.md) | [Performance](../playbooks/performance.md) |
+| Drive sustained improvement on one numeric metric | [`patpat-change`](../../patpat-change/SKILL.md) | [Metric hillclimb](../playbooks/metric-hillclimb.md) |
 | Diagnose a live leak, idle spin, or captured trace/profile/heap snapshot | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Investigation](../playbooks/investigation.md#runtime-and-trace-forensics) |
 | Execute one delegated implementation slice | [`patpat-engineer`](../../patpat-engineer/SKILL.md) | Direct |
 | Refactor without changing external behavior | [`patpat-change`](../../patpat-change/SKILL.md) | [Behavior-preserving refactor](../playbooks/behavior-preserving-refactor.md) |
 | Build a throwaway prototype to settle a design fork | [`patpat-change`](../../patpat-change/SKILL.md) | [Prototype](../playbooks/prototype.md) |
 | Verify pixel-level UI parity | [`patpat-verify`](../../patpat-verify/SKILL.md) | [Visual equivalence](../playbooks/visual-equivalence.md) |
-| Compete isolated attempts at the same brief | [`patpat-arena`](../../patpat-arena/SKILL.md) | [Arena](../playbooks/arena.md) |
-| Fan out parallel slices, races, or coverage | [`patpat-swarm`](../../patpat-swarm/SKILL.md) | [Swarm](../playbooks/swarm.md) |
+| Compete isolated attempts at the same brief | [`patpat-run`](../../patpat-run/SKILL.md) | [Arena](../playbooks/arena.md) |
+| Fan out parallel slices, races, or coverage | [`patpat-run`](../../patpat-run/SKILL.md) | [Swarm](../playbooks/swarm.md) |
 | Inspect PR or stack status/topology (read-only) | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [PR Drive](../playbooks/pr-drive.md); stack discovery in [PR Handoff](../playbooks/pr-handoff.md) |
 | Durable multi-phase execution, PR stack, or overnight run | [`patpat-run`](../../patpat-run/SKILL.md) | [Multi-phase run](../playbooks/multi-phase-run.md); [Autopilot](../playbooks/autopilot.md) for PR queues |
 | Run a named issue-source triage and repro loop | [`patpat-automation`](../../patpat-automation/SKILL.md) | [Issue loop](../playbooks/issue-loop.md) |
@@ -40,7 +40,7 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 | Commit, PR update, merge, publish, or deploy | [`patpat-ship`](../../patpat-ship/SKILL.md) | [Default delivery](../playbooks/default-delivery.md); [Authorized delivery](../playbooks/authorized-delivery.md) for merge/publish/deploy |
 | Create or revise a reusable agent skill | [`patpat-skill`](../../patpat-skill/SKILL.md) | [Skill change](../playbooks/skill-change.md) |
 | Evaluate skill triggering and behavior | [`patpat-eval`](../../patpat-eval/SKILL.md) | [Behavioral evaluation](../playbooks/behavioral-eval.md) |
-| Create or maintain a project-local real-surface verifier | [`patpat-verifier`](../../patpat-verifier/SKILL.md) | [Project verifier](../playbooks/project-verifier.md) |
+| Create or maintain a project-local real-surface verifier | [`patpat-verify`](../../patpat-verify/SKILL.md) | [Project verifier](../playbooks/project-verifier.md) |
 | Model a state flow, check invariants, or render a model-check receipt | [`patpat-statechart`](../../patpat-statechart/SKILL.md) | Broken model rules require runtime replay before claiming a code bug |
 | Create or maintain a TLA+/TLC formal verification suite | [`patpat-formal-verify`](../../patpat-formal-verify/SKILL.md) | Hand charts to `patpat-statechart`; keep bounds, mutants, mapping, and replay separate |
 | Encode a recurring mistake into a durable constraint | [`patpat-learn`](../../patpat-learn/SKILL.md) | [Learning](../playbooks/learning.md) |

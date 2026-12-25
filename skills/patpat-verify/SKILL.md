@@ -43,6 +43,10 @@ Classify the outcome with exactly one label:
 
 On failure, classify the failure and change hypothesis, implementation, verifier, or environment before retrying.
 
+## Project-local verifier & Feature Map scaffolding
+
+When a repo lacks repeatable verification, design a minimal project-local verifier (`.agents/skills/verify-<app>/SKILL.md` or `.patpat/verify.sh` + scoped **Feature Map** `features/README.md`: what exists, how to reach/drive it, *what usually lies*, isolated ports/dirs). Writing persistent verifier files is an authorized local mutation—hand off via `patpat-loop`/`patpat-change` with a proof contract and `patpat-verify` + `patpat-review` closure.
+
 ## Mutation boundary
 
 Remain read-only with respect to repository implementation and external delivery. Limit incidental verifier artifacts to the declared proof contract, clean them up, and hand any authorized mutation back to `patpat-loop`.

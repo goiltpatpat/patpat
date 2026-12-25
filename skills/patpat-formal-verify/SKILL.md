@@ -21,7 +21,7 @@ When invoked directly, read the [operating protocol](../patpat-loop/references/o
 
 ## Create or update the project check
 
-For durable project-local suites, follow [suite, ledger, and report contract](references/suite-and-report-contract.md) (toolchain notes, canonical skill placement, zero-placeholder metadata, targeted property mutants, isolated scratch source-mutation trials, and routing checks against [`patpat-verifier`](../patpat-verifier/SKILL.md)). Keep one-off investigations local to the task.
+For durable project-local suites, follow [suite, ledger, and report contract](references/suite-and-report-contract.md) (toolchain notes, canonical skill placement, zero-placeholder metadata, targeted property mutants, isolated scratch source-mutation trials, and routing checks against [`patpat-verify`](../patpat-verify/SKILL.md)). Keep one-off investigations local to the task.
 
 ## Build and check the property
 

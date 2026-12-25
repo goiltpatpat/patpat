@@ -44,6 +44,10 @@ Use `patpat-inspect` and [PR Drive](../patpat-loop/playbooks/pr-drive.md) for re
 
 For an implementation or coordination request spanning multiple PRs, write a bounded host-neutral JSON plan and validate it with [`scripts/validate_plan.py`](scripts/validate_plan.py) before fan-out or implementation. Give every unit an id, dependencies, disjoint ownership unless dependency order serializes an overlap, build command or `N/A: <reason>`, observable proof, targeted/live/performance checks or explicit `N/A: <reason>`, `exact-head` evidence binding, and `independent-pass-before-delivery` review gate. Record claimed delivery authority once for the plan, then prove that authority again at execution time; a valid plan and an open dispatch gate never grant permission. Do not encode fixed model or lane counts.
 
+## Parallel fan-out (Swarm) & competing attempts (Arena)
+
+Writable parallel slices or competing design attempts require a separate Git worktree or host-enforced sandbox per worker (disjoint files in one worktree are not isolation; fall back to serial when unavailable). Every worker follows the [worker contract](../patpat-engineer/references/worker-contract.md): line 1 MUST be `Read <abs-path>/skills/patpat-engineer/references/worker-contract.md before anything else.` for filesystem-capable workers; for sandboxed or no-filesystem subagents, omit that line and inline the compact worker contract summary. For competing attempts, assign orthogonal **Design It Twice** constraints (*minimal interface*, *ports & adapters*, *common-caller ergonomics*), score surviving candidates on **Depth**, **Locality**, and **Seam** quality (cross-vendor judge when separate reviewer is used; escalate model tier only on user request or after 2 failed runs), and let the parent own synthesis and verification.
+
 ## Proof closure
 
 Close repository mutations through:

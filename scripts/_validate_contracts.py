@@ -78,7 +78,6 @@ SKILL_POLICIES = {
     "patpat": "router",
     "patpat-ablate": "read-only",
     "patpat-architect": "read-only",
-    "patpat-arena": "mutating",
     "patpat-automation": "mutating",
     "patpat-change": "mutating",
     "patpat-debug": "mutating",
@@ -86,12 +85,10 @@ SKILL_POLICIES = {
     "patpat-eval": "support",
     "patpat-formal-verify": "mutating",
     "patpat-game-builder": "mutating",
-    "patpat-impact": "read-only",
     "patpat-inspect": "read-only",
     "patpat-interrogate": "read-only",
     "patpat-learn": "mutating",
     "patpat-loop": "router",
-    "patpat-perf": "mutating",
     "patpat-plan": "read-only",
     "patpat-repository-diagram": "mutating",
     "patpat-review": "read-only",
@@ -100,9 +97,7 @@ SKILL_POLICIES = {
     "patpat-ship": "mutating",
     "patpat-skill": "mutating",
     "patpat-statechart": "mutating",
-    "patpat-swarm": "mutating",
     "patpat-unslop": "read-only",
-    "patpat-verifier": "mutating",
     "patpat-verify": "read-only",
 }
 REQUIRED_MUTATION_LEVELS = {
@@ -111,7 +106,6 @@ REQUIRED_MUTATION_LEVELS = {
 }
 EXPECTED_MUTATING_SKILLS = {
     "00-workspace-mapper",
-    "patpat-arena",
     "patpat-automation",
     "patpat-change",
     "patpat-debug",
@@ -119,15 +113,12 @@ EXPECTED_MUTATING_SKILLS = {
     "patpat-formal-verify",
     "patpat-game-builder",
     "patpat-learn",
-    "patpat-perf",
     "patpat-repository-diagram",
     "patpat-run",
     "patpat-setup",
     "patpat-ship",
     "patpat-skill",
     "patpat-statechart",
-    "patpat-swarm",
-    "patpat-verifier",
 }
 MUTATING_SKILLS = {name for name, policy in SKILL_POLICIES.items() if policy == "mutating"}
 ONTOLOGY_METADATA_KEY = "patpat.ontology"
@@ -281,7 +272,7 @@ PINNED_BOUNDARY_SENTENCES = (
         "autopilot pilot and timebox contract",
     ),
     (
-        Path("skills/patpat-impact/SKILL.md"),
+        Path("skills/patpat-inspect/SKILL.md"),
         (
             "Grep callers is not the deliverable.",
             "Any fact that does not reach ladder step 4 is `unproven`.",
@@ -556,7 +547,7 @@ PINNED_BOUNDARY_SENTENCES = (
         "non-Git ontology verification fallback contract",
     ),
     (
-        Path("skills/patpat-swarm/SKILL.md"),
+        Path("skills/patpat-run/SKILL.md"),
         (
             "Read <abs-path>/skills/patpat-engineer/references/worker-contract.md before anything else.",
             "for sandboxed or no-filesystem subagents",

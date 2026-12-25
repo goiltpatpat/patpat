@@ -339,7 +339,6 @@ def run_self_test(source: Path) -> None:
             "00-workspace-mapper",
             "patpat-ablate",
             "patpat-architect",
-            "patpat-arena",
             "patpat-automation",
             "patpat-change",
             "patpat-debug",
@@ -347,10 +346,8 @@ def run_self_test(source: Path) -> None:
             "patpat-eval",
             "patpat-formal-verify",
             "patpat-game-builder",
-            "patpat-impact",
             "patpat-interrogate",
             "patpat-learn",
-            "patpat-perf",
             "patpat-plan",
             "patpat-repository-diagram",
             "patpat-review",
@@ -359,9 +356,7 @@ def run_self_test(source: Path) -> None:
             "patpat-ship",
             "patpat-skill",
             "patpat-statechart",
-            "patpat-swarm",
             "patpat-unslop",
-            "patpat-verifier",
             "patpat-verify",
         }
         source_manual_invocation_skills = set()

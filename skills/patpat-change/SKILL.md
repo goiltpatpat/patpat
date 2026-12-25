@@ -18,9 +18,9 @@ For a behavior-preserving rename, move, extraction, inline, or deduplication, ap
 
 When regression-first applies, observe fail-before (or an explicit why-not) and report fail-before and pass-after on the same check. Source test expectations from independent specs or boundary literals (including at least one negative/edge case) rather than mirroring implementation bugs; verify new imports exist in the repo/lockfile and update all callers when changing a shared interface.
 
-On non-trivial UI, interactive, or craft-sensitive changes, study real references or live repo idioms first, get an end-to-end slice working, inspect the live result like a real user, fix whatever looks or behaves worst, and discard/rebuild cleanly if tweaks still feel off.
+On non-trivial UI/craft changes, study references first, build a rough E2E slice, inspect live like a user, fix worst defects, and rebuild cleanly if tweaks still feel off. On perf/"100x" asks, measure the hot path first, delete unnecessary steps before micro-tuning, prove differential equivalence on hot-path swaps, and report comparable baseline vs post numbers (`>=5` trials; never claim speedup from static edits).
 
-For an explicit visual migration or pixel-equivalence claim, apply the [visual equivalence playbook](../patpat-loop/playbooks/visual-equivalence.md) without weakening its baseline or comparison harness.
+For visual migrations or pixel-equivalence claims, apply [visual equivalence](../patpat-loop/playbooks/visual-equivalence.md) without weakening its baseline.
 
 Inspect version-control state and nearby contracts before editing (in non-Git workspaces, disclose no Git rollback and snapshot in-scope non-secret target files first). Define Claim, Surface, Action, Expect, and Cleanup. Follow the Minimal Solution Ladder in [bounded change](../patpat-loop/playbooks/bounded-change.md) (be minimal in mechanics, never in callers, tests, safety, or elevated craft/behavioral criteria; mark deliberate bounded shortcuts as `shortcut: <limit>, <when to upgrade>`). Make one coherent repository-native patch. Avoid unrelated cleanup, speculative abstractions, new dependencies, and public interface changes unless the objective requires them.
 
