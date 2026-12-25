@@ -235,6 +235,7 @@ def analyze_transcript_turn(
 
     turn_records = records[last_user_idx:] if last_user_idx >= 0 else records
     edited_files: list[str] = []
+    edit_last_pos: dict[str, int] = {}
     last_behavioral_edit_pos = -1
     last_ui_edit_pos = -1
     last_verify_pass_pos = -1
@@ -259,6 +260,7 @@ def analyze_transcript_turn(
                 if p:
                     if p not in edited_files:
                         edited_files.append(p)
+                    edit_last_pos[p] = pos
                     suf = Path(p).suffix.lower()
                     if suf not in DOC_EXTENSIONS:
                         last_behavioral_edit_pos = pos
@@ -290,6 +292,7 @@ def analyze_transcript_turn(
         "unclosed_sensitive_files": unclosed_sensitive_files,
         "unclosed_review_failed": unclosed_review_failed,
         "edited_files": edited_files,
+        "edit_last_pos": edit_last_pos,
         "had_shell_activity": had_shell_activity,
         "last_behavioral_edit_pos": last_behavioral_edit_pos,
         "last_ui_edit_pos": last_ui_edit_pos,
@@ -376,10 +379,12 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     behavioral_edits = [f for f in edited if Path(f).suffix.lower() not in DOC_EXTENSIONS]
     sensitive_edits = [f for f in edited if SENSITIVE_PATH.search(f.replace("\\", "/"))]
     ui_edits = [f for f in edited if Path(f).suffix.lower() in UI_EXTENSIONS]
+    edit_last_pos: dict[str, int] = facts.get("edit_last_pos", {})
 
     # 2. Freshness / Stale Verify Bluff (C3) — ignores trailing doc-only edits
     if behavioral_edits and facts["last_behavioral_edit_pos"] > facts["last_verify_pass_pos"] and claims_verified:
-        names = ", ".join(Path(f).name for f in behavioral_edits[:4])
+        stale_edits = [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_verify_pass_pos"]] or behavioral_edits
+        names = ", ".join(Path(f).name for f in stale_edits[:4])
         violations.append(
             f"Stale verify: edited ({names}) after last passing check while claiming verified; run a fresh check or report 'implemented but not verified'."
         )
@@ -389,7 +394,13 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     needs_review = bool(all_sensitive) or len(behavioral_edits) >= MULTI_FILE_REVIEW_THRESHOLD
     review_current = facts["last_review_pos"] > facts["last_behavioral_edit_pos"] and not facts["review_failed"]
     if needs_review and not review_current and not has_unverified_disclosure:
-        targets = ", ".join(Path(f).name for f in (all_sensitive or behavioral_edits)[:4])
+        post_review_edits = (
+            [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_review_pos"]]
+            if facts["last_review_pos"] >= 0 and not facts["review_failed"]
+            else []
+        )
+        display_files = post_review_edits or all_sensitive or behavioral_edits
+        targets = ", ".join(Path(f).name for f in display_files[:4])
         if facts["review_failed"] or facts["unclosed_review_failed"]:
             violations.append(
                 f"Failed review gate: cold-context patpat-reviewer errored (e.g. 429) on high-risk edits ({targets}); retry review or explicitly disclose unreviewed status."
@@ -402,8 +413,13 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     # 4. Theatre Browser Verification Gate (UI edited without authenticated live check)
     if ui_edits and claims_verified:
         if facts["browser_pos"] < facts["last_ui_edit_pos"]:
+            post_browser_ui = (
+                [f for f in ui_edits if edit_last_pos.get(f, -1) > facts["browser_pos"]]
+                if facts["browser_pos"] >= 0
+                else ui_edits
+            ) or ui_edits
             violations.append(
-                f"Unverified UI edits ({', '.join(Path(f).name for f in ui_edits[:4])}): inspect live UI in browser before claiming verified, or report 'partially verified'."
+                f"Unverified UI edits ({', '.join(Path(f).name for f in post_browser_ui[:4])}): inspect live UI in browser before claiming verified, or report 'partially verified'."
             )
         elif facts["browser_hit_auth_wall"]:
             violations.append(
@@ -542,6 +558,28 @@ def self_test() -> int:
         dec, _ = evaluate_stop_gate({"transcriptPath": str(t_off), "lastUserInput": "/patpat off", "finalModelOutput": "done"})
         if dec != "allow":
             raise AssertionError("/patpat off must not activate Stop gate")
+
+        # 10. Post-review edits list ONLY files modified after last_review_pos
+        t_post_rev = write_t("post_rev.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(tmp / "package.json")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "a.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "b.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "c.ts")}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}}]},
+            {"type": "GENERIC", "status": "DONE", "content": "Verdict: CHANGES_REQUESTED"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(tmp / "ChatPane.tsx")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "Canvas.tsx")}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm run build"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_post_rev), "lastUserInput": "/patpat polish", "finalModelOutput": "done"})
+        if dec != "continue" or "ChatPane.tsx, Canvas.tsx" not in (r or "") or "package.json" in (r or ""):
+            raise AssertionError(f"expected post-review file filter (ChatPane.tsx, Canvas.tsx only), got {r!r}")
 
     print("patpat_stop_gate self-test: ok")
     return 0
