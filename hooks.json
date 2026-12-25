@@ -13,11 +13,11 @@
       }
     ]
   },
-  "patpat-loop-state": {
-    "PreInvocation": [
+  "patpat-stop-gate": {
+    "Stop": [
       {
         "type": "command",
-        "command": "python3 ./hooks/scripts/patpat_loop_state.py --format antigravity",
+        "command": "python3 ./hooks/scripts/patpat_stop_gate.py --format antigravity",
         "timeout": 5
       }
     ]

@@ -225,17 +225,40 @@ GAME_IMPLEMENTATION_AFTER_CONCEPT = re.compile(
 )
 
 
-def load_hook():
-    global _HOOK_MODULE
-    if _HOOK_MODULE is not None:
-        return _HOOK_MODULE
-    spec = importlib.util.spec_from_file_location("patpat_loop_state", HOOK)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"missing hook script: {HOOK}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    _HOOK_MODULE = module
-    return module
+_POLITE_PREFIX = (
+    r"(?:(?:hey|hi|hello|yo|ok|okay|alright|sure|thanks|thank\s+you)\b[\s,!:;-]*)*"
+    r"(?:(?:please|plz|pls)\b[\s,]*|"
+    r"(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)|"
+    r"(?:let'?s|go\s+ahead\s+and)\s+)*"
+)
+_PATPAT_TOKEN = r"(?:/|\$)(?:patpat:)?patpat(?:-loop)?"
+_DISABLE_SUBCOMMANDS = r"(?:off|stop|disab?le|deactivate|exit)(?=$|[\s.,!?;:])"
+_DIRECT_ACTIVATION = re.compile(
+    rf"^\s*{_POLITE_PREFIX}{_PATPAT_TOKEN}(?!\s+{_DISABLE_SUBCOMMANDS})"
+    r"(?:[.!?]*\s*$|\s+(?!(?:do\s+not|don't|dont|never|not|without\s+(?:activating|enabling|using|turning\s+on))\b)\S)",
+    re.IGNORECASE,
+)
+_USE_ACTIVATION = re.compile(
+    rf"^\s*{_POLITE_PREFIX}use\s+(?:(?:/|\$)?(?:patpat:)?patpat(?:-loop)?)\s+(?:to|for)\s+"
+    r"(?!(?:not|never|avoid|without|docs?|document|documentation|examples?|quote)\b)\S",
+    re.IGNORECASE,
+)
+_DISABLE = re.compile(
+    rf"^\s*{_POLITE_PREFIX}(?:{_PATPAT_TOKEN}\s+{_DISABLE_SUBCOMMANDS}|"
+    r"(?:disab?le|deactivate|exit|stop(?:\s+using)?|(?:turn|switch)\s+off|opt\s+out(?:\s+of)?)\s+"
+    r"(?:the\s+)?(?:/|\$)?(?:patpat:)?patpat(?:-loop)?(?=$|[\s.,!?;:]))",
+    re.IGNORECASE,
+)
+
+
+def classify_prompt(prompt: object) -> str:
+    if not isinstance(prompt, str):
+        return "inactive"
+    if _DISABLE.match(prompt.strip()):
+        return "disable"
+    if _DIRECT_ACTIVATION.match(prompt) or _USE_ACTIVATION.match(prompt):
+        return "activate"
+    return "inactive"
 
 
 def is_existing_game_continuation(prefix: str, suffix: str) -> bool:
@@ -401,7 +424,7 @@ def has_compound_non_diagram_work(text: str) -> bool:
 
 def route(prompt: str) -> str:
     text = prompt.lower()
-    if load_hook().classify_prompt(prompt) == "disable":
+    if classify_prompt(prompt) == "disable":
         return "disable"
     if has_statechart_request(text):
         return "loop" if has_compound_non_diagram_work(text) else "statechart"
@@ -1176,16 +1199,15 @@ def base_ship_args() -> dict[str, object]:
 
 
 def run_self_test() -> None:
-    hook = load_hook()
-    assert hook.classify_prompt("/patpat fix the timeout") == "activate"
-    assert hook.classify_prompt("$patpat-loop land this") == "activate"
-    assert hook.classify_prompt("Use patpat to inspect this repository") == "activate"
-    assert hook.classify_prompt("use $patpat-setup on this host") == "inactive"
-    assert hook.classify_prompt("Do not activate /patpat for this task.") == "inactive"
-    assert hook.classify_prompt("Explain what /patpat does without enabling it.") == "inactive"
-    assert hook.classify_prompt("`/patpat fix the bug`") == "inactive"
-    assert hook.classify_prompt("Example: /patpat fix the bug") == "inactive"
-    assert hook.classify_prompt("disable /patpat") == "disable"
+    assert classify_prompt("/patpat fix the timeout") == "activate"
+    assert classify_prompt("$patpat-loop land this") == "activate"
+    assert classify_prompt("Use patpat to inspect this repository") == "activate"
+    assert classify_prompt("use $patpat-setup on this host") == "inactive"
+    assert classify_prompt("Do not activate /patpat for this task.") == "inactive"
+    assert classify_prompt("Explain what /patpat does without enabling it.") == "inactive"
+    assert classify_prompt("`/patpat fix the bug`") == "inactive"
+    assert classify_prompt("Example: /patpat fix the bug") == "inactive"
+    assert classify_prompt("disable /patpat") == "disable"
 
     cases = {
         "How does auth reach this handler? Do not change files.": "inspect",

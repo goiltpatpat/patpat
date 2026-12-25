@@ -1,45 +1,6 @@
 {
-  "description": "Session-scoped Patpat Loop lifecycle hooks.",
+  "description": "Zero-nagging Patpat PreToolUse safety guard and task-scoped Stop evidence gate.",
   "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "resume|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATPAT_PLUGIN_ROOT=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; PATPAT_PLUGIN_DATA=\"${PLUGIN_DATA:-${GROK_PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-}}}\"; if [ -z \"$PATPAT_PLUGIN_ROOT\" ]; then echo 'Patpat hook error: PLUGIN_ROOT is missing.' >&2; exit 2; fi; if [ -z \"$PATPAT_PLUGIN_DATA\" ]; then echo 'Patpat hook error: PLUGIN_DATA is missing.' >&2; exit 2; fi; PATPAT_PY=\"$(command -v python3 || command -v python || true)\"; if [ -z \"$PATPAT_PY\" ]; then echo 'Patpat hook error: python3 or python 3.11+ is required on PATH.' >&2; exit 127; fi; exec \"$PATPAT_PY\" \"$PATPAT_PLUGIN_ROOT/hooks/scripts/patpat_loop_state.py\"",
-            "commandWindows": "\"${PLUGIN_ROOT}\\hooks\\scripts\\patpat_loop_state.cmd\"",
-            "timeout": 5,
-            "additionalContextLimit": 1200
-          }
-        ]
-      }
-    ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATPAT_PLUGIN_ROOT=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; PATPAT_PLUGIN_DATA=\"${PLUGIN_DATA:-${GROK_PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-}}}\"; if [ -z \"$PATPAT_PLUGIN_ROOT\" ]; then echo 'Patpat hook error: PLUGIN_ROOT is missing.' >&2; exit 2; fi; if [ -z \"$PATPAT_PLUGIN_DATA\" ]; then echo 'Patpat hook error: PLUGIN_DATA is missing.' >&2; exit 2; fi; PATPAT_PY=\"$(command -v python3 || command -v python || true)\"; if [ -z \"$PATPAT_PY\" ]; then echo 'Patpat hook error: python3 or python 3.11+ is required on PATH.' >&2; exit 127; fi; exec \"$PATPAT_PY\" \"$PATPAT_PLUGIN_ROOT/hooks/scripts/patpat_loop_state.py\"",
-            "commandWindows": "\"${PLUGIN_ROOT}\\hooks\\scripts\\patpat_loop_state.cmd\"",
-            "timeout": 5,
-            "additionalContextLimit": 1200
-          }
-        ]
-      }
-    ],
-    "SessionEnd": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "PATPAT_PLUGIN_ROOT=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; PATPAT_PLUGIN_DATA=\"${PLUGIN_DATA:-${GROK_PLUGIN_DATA:-${CLAUDE_PLUGIN_DATA:-}}}\"; if [ -z \"$PATPAT_PLUGIN_ROOT\" ]; then echo 'Patpat hook error: PLUGIN_ROOT is missing.' >&2; exit 2; fi; if [ -z \"$PATPAT_PLUGIN_DATA\" ]; then echo 'Patpat hook error: PLUGIN_DATA is missing.' >&2; exit 2; fi; PATPAT_PY=\"$(command -v python3 || command -v python || true)\"; if [ -z \"$PATPAT_PY\" ]; then echo 'Patpat hook error: python3 or python 3.11+ is required on PATH.' >&2; exit 127; fi; exec \"$PATPAT_PY\" \"$PATPAT_PLUGIN_ROOT/hooks/scripts/patpat_loop_state.py\"",
-            "commandWindows": "\"${PLUGIN_ROOT}\\hooks\\scripts\\patpat_loop_state.cmd\"",
-            "timeout": 3
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -60,6 +21,18 @@
             "command": "PATPAT_PLUGIN_ROOT=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; if [ -z \"$PATPAT_PLUGIN_ROOT\" ]; then echo 'Patpat hook error: PLUGIN_ROOT is missing.' >&2; exit 2; fi; PATPAT_PY=\"$(command -v python3 || command -v python || true)\"; if [ -z \"$PATPAT_PY\" ]; then echo 'Patpat hook error: python3 or python 3.11+ is required on PATH.' >&2; exit 127; fi; exec \"$PATPAT_PY\" \"$PATPAT_PLUGIN_ROOT/hooks/scripts/patpat_safety_guard.py\"",
             "commandWindows": "\"${PLUGIN_ROOT}\\hooks\\scripts\\patpat_safety_guard.cmd\"",
             "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATPAT_PLUGIN_ROOT=\"${PLUGIN_ROOT:-${GROK_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}}\"; if [ -z \"$PATPAT_PLUGIN_ROOT\" ]; then echo 'Patpat hook error: PLUGIN_ROOT is missing.' >&2; exit 2; fi; PATPAT_PY=\"$(command -v python3 || command -v python || true)\"; if [ -z \"$PATPAT_PY\" ]; then echo 'Patpat hook error: python3 or python 3.11+ is required on PATH.' >&2; exit 127; fi; exec \"$PATPAT_PY\" \"$PATPAT_PLUGIN_ROOT/hooks/scripts/patpat_stop_gate.py\"",
+            "commandWindows": "\"${PLUGIN_ROOT}\\hooks\\scripts\\patpat_stop_gate.cmd\"",
+            "timeout": 5
           }
         ]
       }

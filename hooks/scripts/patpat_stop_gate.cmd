@@ -7,16 +7,7 @@ if not defined _PATPAT_ROOT (
   echo Patpat hook error: PLUGIN_ROOT is missing. 1>&2
   exit /b 2
 )
-set "_PATPAT_DATA=%PLUGIN_DATA%"
-if not defined _PATPAT_DATA set "_PATPAT_DATA=%GROK_PLUGIN_DATA%"
-if not defined _PATPAT_DATA set "_PATPAT_DATA=%CLAUDE_PLUGIN_DATA%"
-if not defined _PATPAT_DATA (
-  echo Patpat hook error: PLUGIN_DATA is missing. 1>&2
-  exit /b 2
-)
-set "PLUGIN_ROOT=%_PATPAT_ROOT%"
-set "PLUGIN_DATA=%_PATPAT_DATA%"
-set "_PATPAT_SCRIPT=%_PATPAT_ROOT%\hooks\scripts\patpat_loop_state.py"
+set "_PATPAT_SCRIPT=%_PATPAT_ROOT%\hooks\scripts\patpat_stop_gate.py"
 if not exist "%_PATPAT_SCRIPT%" (
   echo Patpat hook error: hook script is missing under PLUGIN_ROOT. 1>&2
   exit /b 3
@@ -39,7 +30,6 @@ for /f "delims=" %%P in ('"%_PATPAT_SYSTEM32%\where.exe" py.exe 2^>nul') do (
     goto run_py
   )
 )
-:check_python
 set "_PATPAT_PY="
 set "_PATPAT_FOUND="
 for /f "delims=" %%P in ('"%_PATPAT_SYSTEM32%\where.exe" python.exe 2^>nul') do (

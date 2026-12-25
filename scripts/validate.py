@@ -798,16 +798,16 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
         errors.append("Antigravity manifest must not claim packaged hooks")
     codex_hooks = root / "hooks" / "hooks.json"
     # Antigravity auto-discovers root hooks.json. Allow only the verified
-    # patpat-safety-guard (PreToolUse) and patpat-loop-state (PreInvocation) hooks.
+    # patpat-safety-guard (PreToolUse) and patpat-stop-gate (Stop) hooks.
     root_antigravity_hooks = root / "hooks.json"
     if not codex_hooks.is_file():
         errors.append(f"{codex_hooks}: missing default Codex plugin hooks")
     antigravity_hooks = validate_json(root_antigravity_hooks, errors)
     if antigravity_hooks is not None:
-        expected_agy_hooks = {"patpat-safety-guard", "patpat-loop-state"}
+        expected_agy_hooks = {"patpat-safety-guard", "patpat-stop-gate"}
         if not isinstance(antigravity_hooks, dict) or set(antigravity_hooks.keys()) != expected_agy_hooks:
             errors.append(
-                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
+                "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-stop-gate Stop"
             )
         else:
             guard_spec = antigravity_hooks.get("patpat-safety-guard")
@@ -817,7 +817,7 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
                 or guard_spec.get("enabled", True) is not True
             ):
                 errors.append(
-                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
+                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-stop-gate Stop"
                 )
             else:
                 groups = guard_spec.get("PreToolUse")
@@ -850,50 +850,40 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
                     errors.append(
                         "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity"
                     )
-            loop_spec = antigravity_hooks.get("patpat-loop-state")
+            stop_spec = antigravity_hooks.get("patpat-stop-gate")
             if (
-                not isinstance(loop_spec, dict)
-                or set(loop_spec.keys()) - {"enabled"} != {"PreInvocation"}
-                or loop_spec.get("enabled", True) is not True
+                not isinstance(stop_spec, dict)
+                or set(stop_spec.keys()) - {"enabled"} != {"Stop"}
+                or stop_spec.get("enabled", True) is not True
             ):
                 errors.append(
-                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-loop-state PreInvocation"
+                    "Antigravity root hooks must define only verified patpat-safety-guard PreToolUse and patpat-stop-gate Stop"
                 )
             else:
-                loop_handlers = loop_spec.get("PreInvocation")
-                valid_loop = (
-                    isinstance(loop_handlers, list)
-                    and bool(loop_handlers)
+                stop_handlers = stop_spec.get("Stop")
+                valid_stop = (
+                    isinstance(stop_handlers, list)
+                    and bool(stop_handlers)
                     and all(
                         isinstance(h, dict)
                         and h.get("type", "command") == "command"
                         and isinstance(h.get("command"), str)
-                        and "patpat_loop_state.py" in h["command"]
+                        and "patpat_stop_gate.py" in h["command"]
                         and "--format antigravity" in h["command"]
-                        for h in loop_handlers
+                        for h in stop_handlers
                     )
                 )
-                if not valid_loop:
+                if not valid_stop:
                     errors.append(
-                        "Antigravity root hooks patpat-loop-state PreInvocation must invoke patpat_loop_state.py --format antigravity"
+                        "Antigravity root hooks patpat-stop-gate Stop must invoke patpat_stop_gate.py --format antigravity"
                     )
-                else:
-                    for readme_name in ("README.md", "README.th.md"):
-                        readme_path = root / readme_name
-                        if readme_path.is_file():
-                            for line in readme_path.read_text(encoding="utf-8").splitlines():
-                                if "Antigravity" in line and "UNSUPPORTED" in line and "sticky-mode-hook-status" in line:
-                                    errors.append(
-                                        f"{readme_name} claims Antigravity sticky-mode hooks are UNSUPPORTED while root hooks.json registers patpat-loop-state"
-                                    )
-                                    break
     if codex_hooks.is_file():
         try:
             hook_data = json.loads(codex_hooks.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             hook_data = {}
         hook_events = hook_data.get("hooks") if isinstance(hook_data, dict) else None
-        for event in ("SessionStart", "UserPromptSubmit", "SessionEnd", "PreToolUse"):
+        for event in ("PreToolUse", "Stop"):
             groups = hook_events.get(event, []) if isinstance(hook_events, dict) else []
             commands = [
                 entry.get("commandWindows")
@@ -905,9 +895,6 @@ def validate_hooks(root: Path, parsed: dict[str, dict[str, object]], errors: lis
             ]
             if not commands or any(not isinstance(command, str) or not command for command in commands):
                 errors.append(f"{codex_hooks}: {event} must define Windows command hooks")
-    script = root / "hooks" / "scripts" / "patpat_loop_state.py"
-    if script.is_file() and "PLUGIN_DATA" not in script.read_text(encoding="utf-8"):
-        errors.append(f"{script}: sticky hook must fail closed without PLUGIN_DATA")
 
 
 def skill_markdown_byte_length(path: Path) -> int:
@@ -2617,14 +2604,6 @@ def run_self_test(
         )
         root_hooks.write_text(json.dumps(data), encoding="utf-8")
 
-    def drift_antigravity_readme_hook_status(fixture: Path) -> None:
-        readme = fixture / "README.md"
-        text = readme.read_text(encoding="utf-8")
-        readme.write_text(
-            text + "\n- Sticky-mode hooks are currently `UNSUPPORTED` on Antigravity (see docs/guide/capability-map.md#sticky-mode-hook-status).\n",
-            encoding="utf-8",
-        )
-
     def add_logo_to_codex(fixture: Path) -> None:
         manifest = fixture / ".codex-plugin" / "plugin.json"
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -2780,11 +2759,6 @@ def run_self_test(
                 "extra unverified Antigravity handler",
                 add_extra_antigravity_handler,
                 "Antigravity root hooks patpat-safety-guard PreToolUse must match run_command/write_file and invoke patpat_safety_guard.py --format antigravity",
-            ),
-            (
-                "drifted Antigravity sticky hook README claim",
-                drift_antigravity_readme_hook_status,
-                "README.md claims Antigravity sticky-mode hooks are UNSUPPORTED while root hooks.json registers patpat-loop-state",
             ),
             ("missing Claude marketplace", remove_claude_marketplace, "missing Claude marketplace manifest"),
             ("missing Claude plugin manifest", remove_claude_manifest, "missing Claude plugin manifest"),
@@ -3220,7 +3194,7 @@ def run_self_test(
         ("durable run engine", [sys.executable, str(root / "skills" / "patpat-run" / "scripts" / "run_state.py"), "--self-test"]),
         ("repository-diagram renderer", [sys.executable, str(root / "skills" / "patpat-repository-diagram" / "scripts" / "render.py"), "self-test"]),
         ("repository-diagram import graph", [sys.executable, str(root / "skills" / "patpat-repository-diagram" / "scripts" / "import_graph.py"), "--self-test"]),
-        ("sticky hook", [sys.executable, str(root / "hooks" / "scripts" / "patpat_loop_state.py"), "--self-test"]),
+        ("stop evidence gate hook", [sys.executable, str(root / "hooks" / "scripts" / "patpat_stop_gate.py"), "--self-test"]),
         ("safety guard hook", [sys.executable, str(root / "hooks" / "scripts" / "patpat_safety_guard.py"), "--self-test"]),
         ("loop dry-run", [sys.executable, str(root / "scripts" / "dry_run_loop.py"), "--self-test"]),
         ("portable skill updater", [sys.executable, str(root / "scripts" / "update_skills.py"), "--self-test"]),

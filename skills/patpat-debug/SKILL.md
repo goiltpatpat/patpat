@@ -14,7 +14,7 @@ For clear, bounded, reversible local work without delivery intent, use this skil
 
 Read repository truth, [proof over proxy](../patpat-loop/principles/proof-over-proxy.md), fix root causes, smallest safe change, and preserve safety. Apply the [defect playbook](../patpat-loop/playbooks/defect.md). When the user requests test-first work or a cheap deterministic regression target exists, apply [regression first](../patpat-loop/playbooks/regression-first.md).
 
-Observe the failure before any production edit, or record an explicit why-not; report fail-before and pass-after on the same check.
+Observe the failure before any production edit, or record an explicit why-not; report fail-before and pass-after on the same check. **Restate from live evidence before anchoring on a guess**: when the user supplies a causal hypothesis, inspect the live symptom and trace the earliest bad state independently before confirming or falsifying that guess.
 
 ## Phase 1: feedback-loop ladder and sensitivity probe
 
