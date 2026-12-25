@@ -74,11 +74,13 @@ def main() -> int:
         stop_cmd = stop_commands[0].replace("${PLUGIN_ROOT}", str(plugin_root))
 
         def run_cmd(cmd: str, payload_obj: dict[str, Any]) -> subprocess.CompletedProcess[str]:
+            # Codex wraps the selected command string when invoking COMSPEC /C on Windows.
+            command_line = f'"{comspec}" /C "{cmd}"'
             return subprocess.run(
-                [comspec, "/d", "/s", "/c", cmd],
+                command_line,
                 cwd=project,
                 env=env,
-                input=json.dumps(payload_obj),
+                input=json.dumps(payload_obj, ensure_ascii=False),
                 text=True,
                 encoding="utf-8",
                 capture_output=True,
