@@ -49,11 +49,15 @@ PATPAT_TRIGGER = re.compile(
     re.IGNORECASE,
 )
 VERIFY_CMD = re.compile(
-    r"\b(?:pytest|unittest|jest|vitest|playwright|tsc|eslint|ruff|mypy|flake8|cargo\s+(?:test|check)|"
-    r"go\s+test|npm\s+(?:test|run\s+(?:test|build|lint|typecheck|check))|pnpm\s+(?:test|build|lint)|"
-    r"yarn\s+(?:test|build|lint)|next\s+build|validate\.py|run_ci_suite\.py|verify_|--self-test)\b",
+    r"\b(?:pytest|unittest|jest|vitest|playwright\s+test|cypress\s+run|tsc|eslint|ruff|mypy|flake8|cargo\s+(?:test|check)|"
+    r"go\s+test|node\s+--test|"
+    r"npm\s+(?:(?:--workspace(?:=|\s+)\S+|-w\s+\S+)\s+)*(?:test|run\s+(?:test|build|lint|typecheck|check(?::\S+)?))|"
+    r"pnpm\s+(?:(?:--filter(?:=|\s+)\S+|-F\s+\S+)\s+)*(?:run\s+)?(?:test|build|lint|typecheck|check(?::\S+)?)|"
+    r"yarn\s+(?:workspace\s+\S+\s+)?(?:run\s+)?(?:test|build|lint|typecheck|check(?::\S+)?)|"
+    r"next\s+build|validate\.py|run_ci_suite\.py|verify_|--self-test)\b",
     re.IGNORECASE,
 )
+PLAYWRIGHT_CMD = re.compile(r"\b(?:playwright\s+test|cypress\s+run)\b", re.IGNORECASE)
 VERIFIED_CLAIM = re.compile(
     r"(?:\bverified\b|\ball\s+tests?\s+pass(?:ed|ing)?\b|เรียบร้อยแล้ว|ผ่านทั้งหมด|ผ่านครบ|ตรวจยืนยันแล้ว)",
     re.IGNORECASE,
@@ -114,6 +118,29 @@ def _extract_user_text(rec: dict[str, Any]) -> str | None:
     return None
 
 
+def _decode_arg_value(val: Any) -> Any:
+    """Decode Antigravity transcript tool_calls values that are JSON-encoded strings."""
+    if isinstance(val, str) and len(val) >= 2 and val[0] == '"' and val[-1] == '"':
+        try:
+            decoded = json.loads(val)
+            if isinstance(decoded, str):
+                return decoded
+        except json.JSONDecodeError:
+            pass
+    return val
+
+
+def _normalize_args(args: Any) -> dict[str, Any]:
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except json.JSONDecodeError:
+            return {}
+    if not isinstance(args, dict):
+        return {}
+    return {k: _decode_arg_value(v) for k, v in args.items()}
+
+
 def _extract_tool_calls(rec: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     calls: list[tuple[str, dict[str, Any]]] = []
     if rec.get("type") == "PLANNER_RESPONSE" and isinstance(rec.get("tool_calls"), list):
@@ -121,18 +148,13 @@ def _extract_tool_calls(rec: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]
             if not isinstance(tc, dict):
                 continue
             name = str(tc.get("name") or "").strip().lower()
-            args = tc.get("args") or tc.get("arguments") or {}
-            if isinstance(args, str):
-                try:
-                    args = json.loads(args)
-                except json.JSONDecodeError:
-                    args = {}
-            calls.append((name, args if isinstance(args, dict) else {}))
+            args = _normalize_args(tc.get("args") or tc.get("arguments") or {})
+            calls.append((name, args))
     elif rec.get("role") == "assistant" and isinstance(rec.get("content"), list):
         for block in rec["content"]:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 name = str(block.get("name") or "").strip().lower()
-                args = block.get("input") if isinstance(block.get("input"), dict) else {}
+                args = _normalize_args(block.get("input") or {})
                 calls.append((name, args))
     return calls
 
@@ -273,6 +295,9 @@ def analyze_transcript_turn(
                     next_rec = turn_records[pos + 1] if pos + 1 < len(turn_records) else {}
                     if not _record_has_tool_error(next_rec):
                         last_verify_pass_pos = pos
+                        if PLAYWRIGHT_CMD.search(cmd):
+                            browser_pos = pos
+                            browser_hit_auth_wall = False
             elif name in ("invoke_subagent", "agent"):
                 tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
                 if "patpat-reviewer" in tname:
@@ -580,6 +605,91 @@ def self_test() -> int:
         dec, r = evaluate_stop_gate({"transcriptPath": str(t_post_rev), "lastUserInput": "/patpat polish", "finalModelOutput": "done"})
         if dec != "continue" or "ChatPane.tsx, Canvas.tsx" not in (r or "") or "package.json" in (r or ""):
             raise AssertionError(f"expected post-review file filter (ChatPane.tsx, Canvas.tsx only), got {r!r}")
+
+        # 11. Antigravity JSON-encoded string values in tool_calls[].arguments (e.g. '"path.tsx"', '"browser"')
+        t_agy_quoted = write_t("agy_quoted.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}},
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(tmp / "progress.md"))}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "arguments": {"CommandLine": json.dumps("npm --workspace=apps/web run build")}},
+            ]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_agy_quoted), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified & Live"})
+        if dec != "continue" or "Unverified UI edits (App.tsx)" not in (r or "") or "progress.md" in (r or ""):
+            raise AssertionError(f"expected unquoted UI gate catch without doc false-positive, got {dec!r} {r!r}")
+
+        # 12. Antigravity JSON-encoded '"browser"' subagent clears UI gate cleanly
+        t_agy_browser = write_t("agy_browser.jsonl", json.loads("[" + ",".join(t_agy_quoted.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "invoke_subagent", "arguments": {"TypeName": json.dumps("browser")}},
+            ]},
+            {"type": "GENERIC", "status": "DONE", "content": "Rendered chat feed verified at desktop and mobile"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_agy_browser), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified & Live"})
+        if dec != "allow":
+            raise AssertionError(f"expected JSON-encoded browser subagent to clear UI gate, got {dec!r} {r!r}")
+
+        # 13. Antigravity JSON-encoded broken.py triggers syntax check
+        t_agy_syntax = write_t("agy_syntax.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat fix</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(bad_py))}},
+            ]},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_agy_syntax), "lastUserInput": "/patpat fix", "finalModelOutput": "done"})
+        if dec != "continue" or "Syntax error in broken.py" not in (r or ""):
+            raise AssertionError(f"expected syntax catch on JSON-encoded path, got {dec!r} {r!r}")
+
+        # 14. Passing Playwright/Cypress E2E shell commands clear UI gate; non-test commands must NOT
+        t_pw = write_t("pw_pass.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "arguments": {"CommandLine": json.dumps("npx playwright test tests/chat.spec.ts")}},
+            ]},
+            {"type": "GENERIC", "exit_code": 0, "content": "3 passed"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_pw), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified"})
+        if dec != "allow":
+            raise AssertionError(f"expected passing playwright test command to clear UI gate, got {dec!r} {r!r}")
+
+        t_cy = write_t("cy_pass.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "arguments": {"CommandLine": json.dumps("npx cypress run")}},
+            ]},
+            {"type": "GENERIC", "exit_code": 0, "content": "all specs passed"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_cy), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified"})
+        if dec != "allow":
+            raise AssertionError(f"expected passing cypress run command to clear UI gate, got {dec!r} {r!r}")
+
+        t_pw_fake = write_t("pw_fake.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "arguments": {"CommandLine": json.dumps("npx playwright install chromium")}},
+            ]},
+            {"type": "GENERIC", "exit_code": 0, "content": "installed"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_pw_fake), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified"})
+        if dec != "continue" or "Stale verify" not in (r or "") or "Unverified UI edits" not in (r or ""):
+            raise AssertionError(f"non-test playwright install must NOT bypass verify/UI gates, got {dec!r} {r!r}")
+
+        for monorepo_cmd in ("pnpm --filter apps/web run build", "yarn workspace web run test"):
+            if not VERIFY_CMD.search(monorepo_cmd):
+                raise AssertionError(f"VERIFY_CMD must match monorepo command: {monorepo_cmd!r}")
 
     print("patpat_stop_gate self-test: ok")
     return 0

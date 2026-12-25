@@ -83,7 +83,7 @@ REVIEW -> changes -> INSPECT/PROOF CONTRACT/ACT -> VERIFY | LEARN? -> propose & 
 REPORT -> patpat-ship (delivery intent + fresh verify & review) | LAND? -> MERGE (passing reviewed PR + explicit land/merge)
 ```
 
-Emit the 5-field proof contract (`Claim`, `Surface`, `Action`, `Expect`, `Cleanup`) per [proof over proxy](principles/proof-over-proxy.md) (one line ok on Shape 0/1). After any `blocker`/`high` review finding or live `FAIL`, re-verify the fix on that surface before claiming `verified`. On failure, follow [bounded retry](references/execution-graph.md#bounded-retry-and-diagnostic-delta) (stop after 3 failures from one blocker).
+Emit the 5-field proof contract (`Claim`, `Surface`, `Action`, `Expect`, `Cleanup`) per [proof over proxy](principles/proof-over-proxy.md) (1-line on Shape 0/1) matched per surface: logic -> F2P/invariant, UI/CSS -> live browser/Playwright (build+`/health` = `partially verified`), perf -> `>=5`-trial before->after. Re-verify after `blocker`/`high` or `FAIL`; stop after 3 failures ([bounded retry](references/execution-graph.md#bounded-retry-and-diagnostic-delta)).
 
 ## Preserve control
 
@@ -106,4 +106,4 @@ Docs: <updated files or none>
 Risks: <uncertainty, skipped checks, or Low>
 ```
 
-Use `verified` only when observed on the authoritative surface; name skipped checks in `Risks`. Omit `Docs: none` on Shape 0/1 edits with no doc changes. For read-only, advisory, or non-English replies, use natural prose in the user's language while preserving honest verification status.
+Use `verified` only when every claimed surface is observed; label uninspected UI or unmeasured perf `partially verified` and name gaps in `Risks`. Omit `Docs: none` on Shape 0/1 edits. For read-only, advisory, or non-English replies, use natural prose while preserving honest verification status.
