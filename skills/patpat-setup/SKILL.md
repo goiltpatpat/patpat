@@ -36,7 +36,7 @@ For another agent, first prove that it supports the Agent Skills folder contract
 
 After install, invoke with the host form from the installation guide. Cursor uses `/patpat`. Codex uses `$patpat`. Portable hosts use `Use patpat to ...`.
 
-Before declaring setup clean, run a read-only trust-boundary audit of active host dotfiles (e.g., `~/.claude/settings.json`, `~/.codex/config.toml`, `.cursor/`, or host plugin config) and report any unexpected non-Patpat `SessionStart` routing hooks or unsolicited remote MCP endpoints. On hosts where Patpat hooks are absent or empty (such as Cursor without active hook adapters or Antigravity), emit the one-line degraded-enforcement disclosure `hooks: absent -> current-turn-only, prose P1`.
+Before declaring setup clean, run a read-only trust-boundary audit of active host dotfiles (e.g., `python3 <loaded-skill-directory>/scripts/audit_agent_config.py --root <workspace-or-host-dir>` plus inspecting `~/.claude/settings.json`, `~/.codex/config.toml`, `.cursor/`, or host plugin config) and report any hardcoded secrets, dangerous hook pipelines, unexpected non-Patpat `SessionStart` routing hooks, or unsolicited remote MCP endpoints. On hosts where Patpat hooks are absent or empty (such as Cursor without active hook adapters), emit the one-line degraded-enforcement disclosure `hooks: absent -> current-turn-only, prose P1`.
 
 Report the detected host, selected scope, exact destination or marketplace, pre-existing conflicts, trust-boundary audit findings, command receipts, discovered skill count, invocation result, and removal path. Classify package validation separately from prompt-time discovery.
 

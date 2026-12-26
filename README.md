@@ -9,7 +9,7 @@
 
 **A little more proof. A lot less guesswork.**
 
-Patpat is a set of evidence-driven skills that sharpens the agent you already use. It does not wrap, replace, or run your agent, and it does not take over your process: the host stays the runtime, you stay in control, and each skill is a plain Markdown entry point you can read and adapt, some with small deterministic scripts. On hosts whose session hook the [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) records (host-verified on Antigravity; partially verified on Codex and Claude Code), an optional hook keeps Patpat on for later turns until you type `disable patpat` or the session state expires after 30 days; it adds context and grants no authority. It gives an agent the judgment of a careful senior engineer: understand the real problem, choose the right depth of work, make a focused change, prove the result on the surface that matters, and say plainly what is still unverified. It covers code and repository work, other deliverables such as documents and analyses, and mixed work, and it runs on Codex, Claude Code, Grok CLI, Antigravity, Cursor, and other Agent Skills hosts.
+Patpat is a set of evidence-driven skills that sharpens the agent you already use. It does not wrap, replace, or run your agent, and it does not take over your process: the host stays the runtime, you stay in control, and each skill is a plain Markdown entry point you can read and adapt, some with small deterministic scripts. Activation is explicit and opt-in per task (`/patpat`, `/patpat-loop`, `$patpat`, or `$patpat-loop`) with zero always-on sticky hooks; on supported hosts, lightweight `PreToolUse` safety and `Stop` evidence hooks run without mid-turn nagging (see the [capability map](docs/guide/capability-map.md#sticky-mode-hook-status)). It gives an agent the judgment of a careful senior engineer: understand the real problem, choose the right depth of work, make a focused change, prove the result on the surface that matters, and say plainly what is still unverified. It covers code and repository work, other deliverables such as documents and analyses, and mixed work, and it runs on Codex, Claude Code, Grok CLI, Antigravity, Cursor, and other Agent Skills hosts.
 
 The mascot is friendly. The questions are quite persistent.
 
@@ -120,7 +120,7 @@ Use these host-provided workflows where available in your Antigravity build:
 
 - **Brief swarm workers leanly:** Let the coordinator hold the overall protocol and give each worker only its owned slice, invariants, and 5-field proof contract instead of having every worker reload every reference file.
 - **Use the bundled `patpat-reviewer` subagent:** Antigravity loads Patpat's read-only reviewer adapter ([`agents/patpat-reviewer.md`](agents/patpat-reviewer.md)) so you can challenge diffs and proof receipts in a fresh context without mutating the workspace.
-- **Know the hook boundary:** Root `hooks.json` registers both `PreToolUse` safety guard and `PreInvocation` sticky mode on Antigravity (requires `python3` on `PATH`; see [sticky-mode hook status](docs/guide/capability-map.md#sticky-mode-hook-status)). Re-invoke `/patpat` in a fresh session or if `python3` is unavailable.
+- **Know the hook boundary:** Root `hooks.json` registers the `PreToolUse` safety guard and `Stop` evidence gate on Antigravity with zero always-on sticky hooks (requires `python3` on `PATH`; see [hook capability status](docs/guide/capability-map.md#sticky-mode-hook-status)). Invoke `/patpat` explicitly whenever you want Patpat mode on a task.
 
 ### Starter prompts for Antigravity
 
@@ -296,9 +296,9 @@ Patpat does not turn capability into authority, and it does not claim more than 
 
 | Question | Answer |
 | --- | --- |
-| What writes does it make? | Your working tree, only for the requested task. Durable-run state under Git metadata (`.git/patpat/`, or the worktree's Git directory). Session mode under the host's plugin data folder. `.patpat/context-graph.json` only when you ask for a workspace map. |
+| What writes does it make? | Your working tree, only for the requested task. Durable-run state and opt-in friction inbox under Git metadata (`.git/patpat/`, or the worktree's Git directory). `.patpat/context-graph.json` only when you ask for a workspace map. |
 | What leaves the machine? | No telemetry. Delivery pushes with `git` and calls GitHub through your `gh` CLI. The first native statechart run downloads Java and TLC through mise. Diagram source links query the public GitHub API only when you opt in. |
-| What persists across sessions? | Where the [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) records a host hook, Patpat mode stays on for later turns in that session and after resume until you type `disable patpat` or the session state expires after 30 days; elsewhere, invoke Patpat again. |
+| What persists across sessions? | Patpat uses zero always-on sticky hooks; invoke `/patpat` (or `$patpat`) explicitly when you want Patpat mode on a task. Only explicit repo artifacts (such as `.git/patpat/` receipts or durable `patpat-run` state) persist on disk. |
 | How is a result proven? | On its authoritative surface: the real app, artifact, or test, not a summary. Independent review is required before delivery and for high-risk work. |
 
 ## Requirements

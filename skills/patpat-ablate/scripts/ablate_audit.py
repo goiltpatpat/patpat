@@ -47,6 +47,61 @@ DEFAULT_MAX_AMBIENT_SKILLS = 5
 
 FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
 DISABLE_MODEL_RE = re.compile(r"^\s*disable-model-invocation\s*:\s*true\s*$", re.MULTILINE)
+STALE_STICKY_DOC_RE = re.compile(
+    r"(?:\bPreInvocation\b[^\n]{0,40}\bsticky\b|\bsticky\b[^\n]{0,40}\bPreInvocation\b|"
+    r"expires?\s+after\s+30\s+days|หมดอายุหลัง\s*30\s*วัน)",
+    re.IGNORECASE,
+)
+
+
+def _registered_hook_events(resolved_root: Path) -> set[str] | None:
+    """Return registered hook event names if hooks.json or hooks/hooks.json exists."""
+    events: set[str] = set()
+    found_any = False
+    for rel in ("hooks.json", "hooks/hooks.json"):
+        p = resolved_root / rel
+        if not p.is_file() or not _is_within_root(p, resolved_root):
+            continue
+        found_any = True
+        try:
+            data = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        hooks_obj = data.get("hooks", data)
+        if isinstance(hooks_obj, dict):
+            for key, val in hooks_obj.items():
+                if isinstance(val, dict):
+                    for sub_key, sub_val in val.items():
+                        if not isinstance(sub_val, list) or sub_val:
+                            events.add(sub_key)
+                elif isinstance(val, list) and val:
+                    events.add(key)
+    return events if found_any else None
+
+
+def _check_hook_doc_drift(resolved_root: Path, findings: list[Finding]) -> None:
+    events = _registered_hook_events(resolved_root)
+    if events is None or "PreInvocation" in events or "UserPromptSubmit" in events:
+        return
+    for rel in ("README.md", "README.th.md"):
+        doc = resolved_root / rel
+        if not doc.is_file() or not _is_within_root(doc, resolved_root):
+            continue
+        try:
+            text = doc.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if STALE_STICKY_DOC_RE.search(text):
+            findings.append(
+                Finding(
+                    code="stale_hook_doc_drift",
+                    severity="warn",
+                    path=rel,
+                    message=f"{rel} describes a PreInvocation/30-day sticky hook not registered in hooks.json",
+                )
+            )
 
 
 @dataclass(frozen=True)
@@ -307,6 +362,7 @@ def scan_workspace(
         s.est_tokens for s in surfaces if s.category in {"always_on_root", "rule_file"}
     )
     ambient_skill_tokens = sum(s.est_tokens for s in ambient_skills)
+    _check_hook_doc_drift(resolved_root, findings)
     explicit_skill_tokens = sum(s.est_tokens for s in explicit_skills)
 
     return {
@@ -542,6 +598,20 @@ def self_test() -> int:
                 raise AssertionError(
                     f"in-repo symlinked skill dir was double-counted: {r_sym['summary']}, surfaces={sym_paths}"
                 )
+
+        # 10. Harness stocktake catches stale PreInvocation/30-day sticky hook claims in README.
+        drift = base / "hook-drift"
+        drift.mkdir()
+        (drift / "hooks.json").write_text(json.dumps({"hooks": {"Stop": []}}), encoding="utf-8")
+        (drift / "README.md").write_text("Registers PreInvocation sticky mode that expires after 30 days.\n", encoding="utf-8")
+        r_drift = scan_workspace(drift)
+        drift_codes = {f["code"] for f in r_drift["findings"]}
+        if "stale_hook_doc_drift" not in drift_codes:
+            raise AssertionError(f"expected stale_hook_doc_drift, got {drift_codes}")
+        (drift / "README.md").write_text("Zero always-on sticky hooks; only Stop evidence gate.\n", encoding="utf-8")
+        r_drift_clean = scan_workspace(drift)
+        if any(f["code"] == "stale_hook_doc_drift" for f in r_drift_clean["findings"]):
+            raise AssertionError(f"clean README should not trigger stale_hook_doc_drift: {r_drift_clean['findings']}")
 
     print("ablate_audit self-test: ok")
     return 0

@@ -9,7 +9,7 @@
 
 **เพิ่มการพิสูจน์อีกนิด ลดการคาดเดาลงอีกเยอะ (A little more proof. A lot less guesswork.)**
 
-Patpat คือชุด skill บนฐานหลักฐานเชิงประจักษ์ (evidence-driven skills) ที่เสริมความเฉียบคมให้ agent ที่คุณใช้อยู่แล้ว Patpat ไม่ได้ครอบ ไม่ได้แทนที่ และไม่ได้เป็น runtime ของ agent และไม่ยึดกระบวนการทำงานไปจากคุณ: โฮสต์ยังคงเป็น runtime คุณยังคงเป็นผู้ควบคุม และแต่ละ skill มีจุดเริ่มเป็นไฟล์ Markdown ธรรมดาที่อ่านและปรับแต่งได้ บางตัวมี script ขนาดเล็กที่ทำงานแบบ deterministic มาด้วย บนโฮสต์ที่ [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) บันทึกว่ามี hook ของเซสชัน (ตรวจสอบบนโฮสต์จริงแล้วบน Antigravity; ตรวจสอบแล้วบางส่วนบน Codex และ Claude Code) hook ที่เปิดใช้หรือไม่ก็ได้นี้จะคงโหมด Patpat ไว้ในเทิร์นถัดไปจนกว่าคุณจะพิมพ์ `disable patpat` หรือสถานะเซสชันหมดอายุหลัง 30 วัน โดย hook นี้เพิ่มแค่บริบท ไม่ได้ให้สิทธิ์ใดๆ Patpat มอบวิจารณญาณแบบวิศวกรอาวุโส (Senior Engineer) ที่รอบคอบให้กับ Agent: เข้าใจปัญหาที่แท้จริง เลือกความลึกของงานให้เหมาะสม ทำการเปลี่ยนแปลงเฉพาะจุดที่จำเป็น พิสูจน์ผลลัพธ์บนพื้นผิวที่สำคัญจริงๆ และรายงานสิ่งที่ยังไม่ได้รับการพิสูจน์อย่างตรงไปตรงมา ครอบคลุมทั้งงานโค้ด งานใน repository งานส่งมอบประเภทเอกสารและการวิเคราะห์ ตลอดจนงานผสมผสาน ทำงานได้บน Codex, Claude Code, Grok CLI, Antigravity, Cursor และโฮสต์ที่รองรับ Agent Skills อื่นๆ
+Patpat คือชุด skill บนฐานหลักฐานเชิงประจักษ์ (evidence-driven skills) ที่เสริมความเฉียบคมให้ agent ที่คุณใช้อยู่แล้ว Patpat ไม่ได้ครอบ ไม่ได้แทนที่ และไม่ได้เป็น runtime ของ agent และไม่ยึดกระบวนการทำงานไปจากคุณ: โฮสต์ยังคงเป็น runtime คุณยังคงเป็นผู้ควบคุม และแต่ละ skill มีจุดเริ่มเป็นไฟล์ Markdown ธรรมดาที่อ่านและปรับแต่งได้ บางตัวมี script ขนาดเล็กที่ทำงานแบบ deterministic มาด้วย การเปิดใช้งานเป็นแบบ opt-in รายงานผ่าน `/patpat`, `/patpat-loop`, `$patpat` หรือ `$patpat-loop` โดยไม่มี always-on sticky hook มากวนใจ บนโฮสต์ที่รองรับจะมีเฉพาะ `PreToolUse` safety guard และ `Stop` evidence gate (ดู [capability map](docs/guide/capability-map.md#sticky-mode-hook-status)) Patpat มอบวิจารณญาณแบบวิศวกรอาวุโส (Senior Engineer) ที่รอบคอบให้กับ Agent: เข้าใจปัญหาที่แท้จริง เลือกความลึกของงานให้เหมาะสม ทำการเปลี่ยนแปลงเฉพาะจุดที่จำเป็น พิสูจน์ผลลัพธ์บนพื้นผิวที่สำคัญจริงๆ และรายงานสิ่งที่ยังไม่ได้รับการพิสูจน์อย่างตรงไปตรงมา ครอบคลุมทั้งงานโค้ด งานใน repository งานส่งมอบประเภทเอกสารและการวิเคราะห์ ตลอดจนงานผสมผสาน ทำงานได้บน Codex, Claude Code, Grok CLI, Antigravity, Cursor และโฮสต์ที่รองรับ Agent Skills อื่นๆ
 
 มาสคอตเป็นมิตร แต่คำถามค่อนข้างจริงจังและเจาะลึก
 
@@ -120,7 +120,7 @@ Swarm ที่ไม่มีกรอบควบคุมก็เหมื�
 
 - **บรีฟ worker ให้กระชับ:** ให้ Coordinator ถือภาพรวมของโปรโตคอล แล้วส่งให้แต่ละ worker เฉพาะขอบเขตงานย่อย เงื่อนไขสำคัญ (invariants) และ 5-Field Proof Contract แทนการให้ทุก worker โหลดเอกสารอ้างอิงทั้งหมดซ้ำๆ
 - **ใช้ `patpat-reviewer` เป็นสายตาที่สองแบบคลีนรูม:** Antigravity โหลด subagent แบบอ่านอย่างเดียวที่แถมมากับปลั๊กอิน ([`agents/patpat-reviewer.md`](agents/patpat-reviewer.md)) เพื่อใช้ท้าทาย diff และหลักฐานการพิสูจน์ในบริบทใหม่โดยไม่แก้ไฟล์ในโปรเจกต์
-- **เข้าใจขอบเขตของ Hook บน Antigravity:** ไฟล์ `hooks.json` ที่รากรีโป้ลงทะเบียนทั้ง `PreToolUse` safety guard และ `PreInvocation` sticky hook สำหรับ Antigravity แล้ว (ต้องมี `python3` บน `PATH`; ดู [สถานะ Sticky-mode hook](docs/guide/capability-map.md#sticky-mode-hook-status)) หากเปิดเซสชันใหม่หรือไม่มี `python3` ให้พิมพ์ `/patpat` อีกครั้ง
+- **เข้าใจขอบเขตของ Hook บน Antigravity:** ไฟล์ `hooks.json` ที่รากรีโป้ลงทะเบียนเฉพาะ `PreToolUse` safety guard และ `Stop` evidence gate โดยไม่มี always-on sticky hook (ต้องมี `python3` บน `PATH`; ดู [สถานะ hook](docs/guide/capability-map.md#sticky-mode-hook-status)) เรียก `/patpat` เมื่อต้องการเปิดโหมด Patpat ในงานนั้นๆ
 
 ### ตัวอย่าง Prompt พร้อมใช้บน Antigravity
 
@@ -296,9 +296,9 @@ Patpat ไม่เปลี่ยนความสามารถทางเ�
 
 | คำถาม | คำตอบ |
 | --- | --- |
-| มีการเขียนข้อมูลลงที่ใดบ้าง? | ใน working tree ของคุณ สำหรับงานที่ร้องขอเท่านั้น สถานะการรันต่อเนื่องจะอยู่ใต้ Git metadata (`.git/patpat/` หรือ Git directory ของ worktree นั้นๆ) โหมดของเซสชันจะอยู่ใต้โฟลเดอร์ข้อมูล plugin ของโฮสต์ ส่วน `.patpat/context-graph.json` จะถูกสร้างขึ้นเฉพาะเมื่อคุณร้องขอแผนผัง workspace เท่านั้น |
+| มีการเขียนข้อมูลลงที่ใดบ้าง? | ใน working tree ของคุณ สำหรับงานที่ร้องขอเท่านั้น สถานะการรันต่อเนื่องและ friction inbox จะอยู่ใต้ Git metadata (`.git/patpat/` หรือ Git directory ของ worktree นั้นๆ) ส่วน `.patpat/context-graph.json` จะถูกสร้างขึ้นเฉพาะเมื่อคุณร้องขอแผนผัง workspace เท่านั้น |
 | มีข้อมูลอะไรออกจากเครื่องบ้าง? | ไม่มีการส่ง telemetry ใดๆ การส่งมอบจะใช้คำสั่ง `git push` และเรียก GitHub ผ่าน CLI `gh` ของคุณ การรัน statechart ดั้งเดิมครั้งแรกจะดาวน์โหลด Java และ TLC ผ่าน mise ส่วนลิงก์ต้นทางของแผนภาพจะสอบถามไปยัง public GitHub API เฉพาะเมื่อคุณเลือกใช้งานเท่านั้น |
-| มีอะไรที่คงอยู่ข้ามเซสชันบ้าง? | บนโฮสต์ที่ [capability map](docs/guide/capability-map.md#sticky-mode-hook-status) บันทึกว่ามี hook โหมด Patpat จะคงอยู่ในเทิร์นถัดไปของเซสชันนั้นและหลัง resume จนกว่าคุณจะพิมพ์ `disable patpat` หรือสถานะเซสชันหมดอายุหลัง 30 วัน ส่วนโฮสต์อื่นต้องเรียก Patpat ใหม่อีกครั้ง |
+| มีอะไรที่คงอยู่ข้ามเซสชันบ้าง? | Patpat ไม่มี always-on sticky hook; เรียก `/patpat` (หรือ `$patpat`) เมื่อต้องการเปิดโหมด Patpat ในงานนั้นๆ สิ่งที่คงอยู่บนดิสก์มีเฉพาะอาร์ติแฟกต์ของรีโป้ เช่น `.git/patpat/` receipts หรือสถานะของ `patpat-run` |
 | ผลลัพธ์ได้รับการพิสูจน์อย่างไร? | บนพื้นผิวหลัก (authoritative surface): ผ่านแอปพลิเคชันจริง artifact จริง หรือชุดทดสอบจริง ไม่ใช่การสรุปความ และจำเป็นต้องมีการรีวิวอิสระก่อนการส่งมอบและสำหรับงานที่มีความเสี่ยงสูง |
 
 ## สิ่งที่ต้องใช้ (Requirements)

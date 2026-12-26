@@ -15,13 +15,16 @@ import tempfile
 from pathlib import Path
 
 from update_skills import (
+    CORE_EXCLUDED_SKILLS,
     INVENTORY_NAME,
     build_ownership_document,
+    filter_skills_by_profile,
     inspect_installation,
     inventory,
     is_ignored,
     load_recorded_inventory,
     skill_copy_ignore,
+    update as update_portable_installation,
 )
 from validate import validate_root
 
@@ -79,7 +82,15 @@ def remove_staging_directory(path: Path) -> str | None:
     return None
 
 
-def install_paths(source: Path, target: Path, skills: list[Path], mode: str, dry_run: bool) -> int:
+def install_paths(
+    source: Path,
+    target: Path,
+    skills: list[Path],
+    mode: str,
+    dry_run: bool,
+    *,
+    profile: str = "full",
+) -> int:
     if paths_overlap(source, target):
         print("Refusing an install target that overlaps the canonical skills directory.", file=sys.stderr)
         return 2
@@ -131,6 +142,7 @@ def install_paths(source: Path, target: Path, skills: list[Path], mode: str, dry
                         )
                         for skill in skills
                     },
+                    profile=profile,
                 ),
                 indent=2,
                 sort_keys=True,
@@ -229,6 +241,23 @@ def run_self_test(source: Path, skills: list[Path]) -> int:
             "excludes statechart test corpus": not (copy_target / "patpat-statechart" / "scripts" / "test").exists(),
             "symlink fidelity": all((link_target / skill.name).is_symlink() for skill in skills),
         }
+        core_skills = filter_skills_by_profile(skills, "core")
+        core_target = root / "core"
+        core_rc = install_paths(source, core_target, core_skills, "copy", False, profile="core")
+        core_status = inspect_installation(source, core_target, skills)
+        update_portable_installation(source, core_target, root / "core-backup", False)
+        core_after_update = inspect_installation(source, core_target, skills)
+        checks["core profile install"] = (
+            core_rc == 0
+            and len(core_skills) == len(skills) - len(CORE_EXCLUDED_SKILLS)
+            and core_status["integrity"] == "intact"
+            and core_status["source_alignment"] == "current"
+            and core_status["profile"] == "core"
+            and core_after_update["integrity"] == "intact"
+            and core_after_update["source_alignment"] == "current"
+            and all(not (core_target / name).exists() for name in CORE_EXCLUDED_SKILLS)
+            and (core_target / "patpat-loop").is_dir()
+        )
         recorded = load_recorded_inventory(copy_target)
         checks["copy ownership inventory"] = recorded == {
             skill.name: inventory(copy_target / skill.name)
@@ -467,6 +496,12 @@ def main() -> int:
         default="copy",
         help="Copy skills or create absolute directory symlinks.",
     )
+    parser.add_argument(
+        "--profile",
+        choices=("full", "core"),
+        default="full",
+        help="Skill subset to install: full (all skills) or core (omits heavy niche specialists).",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument(
@@ -507,6 +542,7 @@ def main() -> int:
     if args.self_test:
         return run_self_test(source, skills)
 
+    selected_skills = filter_skills_by_profile(skills, args.profile)
     if args.target is None:
         parser.error("--target is required unless --self-test or --verify-ready is used")
 
@@ -529,7 +565,7 @@ def main() -> int:
             if "error" in status:
                 print(f"error: {status['error']}")
         return 0 if status["integrity"] == "intact" else 2
-    return install_paths(source, target.resolve(), skills, args.mode, args.dry_run)
+    return install_paths(source, target.resolve(), selected_skills, args.mode, args.dry_run, profile=args.profile)
 
 
 if __name__ == "__main__":
