@@ -25,6 +25,7 @@ if sys.version_info < (3, 11):
 
 MAX_STDIN_BYTES = 256 * 1024
 MAX_TRANSCRIPT_TAIL_BYTES = 512 * 1024
+MAX_FRICTION_INBOX_LINES = 100
 
 EDIT_TOOLS = {
     "edit_file", "write_file", "replace_file_content",
@@ -352,6 +353,74 @@ def _check_syntax(edited_files: list[str], cwd: str | None) -> list[str]:
     return issues
 
 
+def _resolve_git_dir(cwd_str: str | None) -> Path | None:
+    if not cwd_str:
+        return None
+    try:
+        cur = Path(cwd_str).resolve()
+    except OSError:
+        return None
+    for candidate in (cur, *cur.parents):
+        dot_git = candidate / ".git"
+        if dot_git.is_dir():
+            return dot_git
+        if dot_git.is_file():
+            try:
+                first = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+            except (OSError, IndexError):
+                return None
+            if first.lower().startswith("gitdir:"):
+                raw = first.split(":", 1)[1].strip()
+                target = Path(raw)
+                resolved = target if target.is_absolute() else (candidate / target).resolve()
+                return resolved if resolved.is_dir() else None
+    return None
+
+
+def _categorize_violation(msg: str) -> str:
+    low = msg.lower()
+    if low.startswith("syntax error") or low.startswith("invalid json"):
+        return "syntax_error"
+    if low.startswith("stale verify"):
+        return "stale_verify"
+    if low.startswith("failed review gate"):
+        return "failed_review_gate"
+    if low.startswith("unreviewed"):
+        return "unreviewed_edits"
+    if low.startswith("unverified ui"):
+        return "unverified_ui"
+    if low.startswith("theatre browser"):
+        return "theatre_browser"
+    return "other"
+
+
+def _record_friction(cwd_str: str | None, violations: list[str]) -> None:
+    """Fail-silent repo-scoped atomic friction recorder in `<git-dir>/patpat/friction-inbox.jsonl`."""
+    gdir = _resolve_git_dir(cwd_str)
+    if gdir is None or not violations:
+        return
+    tmp_path: Path | None = None
+    try:
+        inbox = gdir / "patpat" / "friction-inbox.jsonl"
+        inbox.parent.mkdir(parents=True, exist_ok=True)
+        existing = inbox.read_text(encoding="utf-8", errors="replace").splitlines() if inbox.is_file() else []
+        for msg in violations:
+            existing.append(json.dumps({"category": _categorize_violation(msg), "reason": msg[:200]}))
+        trimmed = existing[-MAX_FRICTION_INBOX_LINES:]
+        fd, tmp_name = tempfile.mkstemp(prefix=".friction-", suffix=".tmp", dir=str(inbox.parent))
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(trimmed) + "\n")
+        os.replace(tmp_path, inbox)
+    except OSError:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return
+
+
 def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     """Evaluate Stop payload deterministically. Returns ('allow' | 'continue', reason)."""
     if payload.get("parentConversationId") or payload.get("parent_conversation_id"):
@@ -453,6 +522,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
 
     if not violations:
         return "allow", None
+    _record_friction(cwd_str, violations)
     return "continue", "Patpat stop gate: " + " | ".join(violations)
 
 
@@ -690,6 +760,34 @@ def self_test() -> int:
         for monorepo_cmd in ("pnpm --filter apps/web run build", "yarn workspace web run test"):
             if not VERIFY_CMD.search(monorepo_cmd):
                 raise AssertionError(f"VERIFY_CMD must match monorepo command: {monorepo_cmd!r}")
+
+        # 15. Friction inbox records violations atomically inside temp repo .git/patpat/ and caps at 100 lines;
+        # stale gitdir pointers must fail closed without creating outside dirs.
+        f_repo = tmp / "friction-repo"
+        (f_repo / ".git").mkdir(parents=True)
+        dec, _ = evaluate_stop_gate({
+            "transcriptPath": str(t_syntax),
+            "lastUserInput": "/patpat fix",
+            "finalModelOutput": "done",
+            "cwd": str(f_repo),
+        })
+        inbox_file = f_repo / ".git" / "patpat" / "friction-inbox.jsonl"
+        if dec != "continue" or not inbox_file.is_file():
+            raise AssertionError("expected friction inbox record in temp repo .git/patpat/")
+        rec = json.loads(inbox_file.read_text(encoding="utf-8").splitlines()[0])
+        if rec.get("category") != "syntax_error":
+            raise AssertionError(f"unexpected friction category: {rec}")
+        _record_friction(str(f_repo), [f"Unverified UI edits ({i}.tsx)" for i in range(110)])
+        lines = inbox_file.read_text(encoding="utf-8").splitlines()
+        if len(lines) != MAX_FRICTION_INBOX_LINES:
+            raise AssertionError(f"expected {MAX_FRICTION_INBOX_LINES} capped lines, got {len(lines)}")
+        bad_wt = tmp / "stale-wt"
+        bad_wt.mkdir()
+        stale_target = tmp / "nonexistent-gitdir"
+        (bad_wt / ".git").write_text(f"gitdir: {stale_target.as_posix()}\n", encoding="utf-8")
+        _record_friction(str(bad_wt), ["Stale verify: x.ts"])
+        if stale_target.exists():
+            raise AssertionError("stale gitdir pointer must not create directories outside repo")
 
     print("patpat_stop_gate self-test: ok")
     return 0

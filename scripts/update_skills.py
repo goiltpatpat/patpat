@@ -251,15 +251,35 @@ def source_provenance(source: Path) -> dict[str, str | bool | None]:
     return {"package_version": package_version, "revision": revision, "dirty": dirty}
 
 
+CORE_EXCLUDED_SKILLS: frozenset[str] = frozenset({
+    "patpat-formal-verify",
+    "patpat-game-builder",
+    "patpat-repository-diagram",
+    "patpat-statechart",
+})
+VALID_PROFILES: frozenset[str] = frozenset({"full", "core"})
+
+
+def filter_skills_by_profile(skills: list[Path], profile: str) -> list[Path]:
+    if profile not in VALID_PROFILES:
+        raise UpdateError(f"unsupported install profile: {profile}")
+    if profile == "core":
+        return [path for path in skills if path.name not in CORE_EXCLUDED_SKILLS]
+    return list(skills)
+
+
 def build_ownership_document(
     source: Path,
     mode: str,
     skills: dict[str, dict[str, str]],
+    *,
+    profile: str = "full",
 ) -> dict[str, Any]:
     return {
         "plugin": "patpat",
         "schema": SCHEMA,
         "mode": mode,
+        "profile": profile,
         "source": source_provenance(source),
         "skills": skills,
     }
@@ -312,6 +332,9 @@ def load_ownership_document(target: Path) -> dict[str, Any] | None:
     mode = value.get("mode", "copy")
     if mode not in {"copy", "symlink"}:
         raise UpdateError(f"inventory marker has an unsupported install mode: {marker}")
+    profile = value.get("profile", "full")
+    if profile not in VALID_PROFILES:
+        raise UpdateError(f"inventory marker has an unsupported install profile: {marker}")
     skills = value.get("skills")
     if not isinstance(skills, dict) or not skills:
         raise UpdateError(f"inventory marker has no non-empty skill inventory: {marker}")
@@ -337,7 +360,7 @@ def load_ownership_document(target: Path) -> dict[str, Any] | None:
         if not valid_copy_files and not valid_symlink:
             raise UpdateError(f"inventory marker has an invalid file entry: {marker}")
         normalized[name] = dict(files)
-    return {"mode": mode, "skills": normalized, "source": provenance}
+    return {"mode": mode, "profile": profile, "skills": normalized, "source": provenance}
 
 
 def load_ownership_record(target: Path) -> tuple[str, dict[str, dict[str, str]]] | None:
@@ -373,8 +396,10 @@ def inspect_installation(source: Path, target: Path, skills: list[Path]) -> dict
         return result
 
     mode = document["mode"]
+    profile = document["profile"]
     recorded = document["skills"]
     result["mode"] = mode
+    result["profile"] = profile
     result["installed_provenance"] = document["source"]
     missing: list[str] = []
     changed: list[str] = []
@@ -414,7 +439,8 @@ def inspect_installation(source: Path, target: Path, skills: list[Path]) -> dict
         return result
 
     result["integrity"] = "intact"
-    source_by_name = {skill.name: skill for skill in skills}
+    expected_skills = filter_skills_by_profile(skills, profile)
+    source_by_name = {skill.name: skill for skill in expected_skills}
     if set(source_by_name) != set(recorded):
         result["source_alignment"] = "different"
     elif mode == "copy":
@@ -641,6 +667,7 @@ def update_copy_installation(
     dry_run: bool,
     *,
     fail_after: int | None = None,
+    profile: str = "full",
 ) -> None:
     old_inventory = validate_copy_installation(target, skills)
     source_inventory = {skill.name: inventory(skill) for skill in skills}
@@ -668,7 +695,7 @@ def update_copy_installation(
 
         write_json(
             staged / INVENTORY_NAME,
-            build_ownership_document(source, "copy", source_inventory),
+            build_ownership_document(source, "copy", source_inventory, profile=profile),
         )
         for name in old_inventory:
             os.replace(target / name, backup_work / name)
@@ -712,6 +739,7 @@ def update_symlink_installation(
     dry_run: bool,
     *,
     fail_after: int | None = None,
+    profile: str = "full",
 ) -> None:
     old_inventory, recorded = validate_symlink_installation(source, target, skills)
     source_inventory = {
@@ -757,7 +785,7 @@ def update_symlink_installation(
     try:
         write_json(
             staged / INVENTORY_NAME,
-            build_ownership_document(source, "symlink", source_inventory),
+            build_ownership_document(source, "symlink", source_inventory, profile=profile),
         )
         for name in moved_names:
             os.replace(target / name, backup_work / name)
@@ -798,7 +826,15 @@ def update_symlink_installation(
             shutil.rmtree(transaction)
 
 
-def update(source: Path, target: Path, backup: Path, dry_run: bool, *, fail_after: int | None = None) -> None:
+def update(
+    source: Path,
+    target: Path,
+    backup: Path,
+    dry_run: bool,
+    *,
+    fail_after: int | None = None,
+    profile: str | None = None,
+) -> None:
     if target.is_symlink():
         raise UpdateError(f"target must not be a symlink: {target}")
     if backup.is_symlink():
@@ -808,7 +844,9 @@ def update(source: Path, target: Path, backup: Path, dry_run: bool, *, fail_afte
     backup = backup.resolve()
     with update_guard(target):
         validate_paths(source, target, backup)
-        skills = skill_directories(source)
+        existing_doc = load_ownership_document(target)
+        active_profile = profile or (existing_doc["profile"] if existing_doc is not None else "full")
+        skills = filter_skills_by_profile(skill_directories(source), active_profile)
         if not skills:
             raise UpdateError("canonical skills directory contains no skills")
         installation = classify_installation(source, target, skills)
@@ -820,9 +858,18 @@ def update(source: Path, target: Path, backup: Path, dry_run: bool, *, fail_afte
                 skills,
                 dry_run,
                 fail_after=fail_after,
+                profile=active_profile,
             )
             return
-        update_copy_installation(source, target, backup, skills, dry_run, fail_after=fail_after)
+        update_copy_installation(
+            source,
+            target,
+            backup,
+            skills,
+            dry_run,
+            fail_after=fail_after,
+            profile=active_profile,
+        )
 
 
 def create_test_skill(root: Path, name: str, version: str) -> None:
