@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -35,10 +36,12 @@ EDIT_TOOLS = {
 SHELL_TOOLS = {"run_command", "bash", "shell", "terminal", "exec"}
 BROWSER_TOOLS = {"browser", "chrome_devtools", "chrome-devtools"}
 
-UI_EXTENSIONS = frozenset({
-    ".astro", ".css", ".ejs", ".erb", ".hbs", ".htm", ".html",
-    ".jsx", ".less", ".sass", ".scss", ".svelte", ".tsx", ".vue",
+INTERACTIVE_UI_EXTENSIONS = frozenset({
+    ".astro", ".ejs", ".erb", ".hbs", ".htm", ".html",
+    ".jsx", ".svelte", ".tsx", ".vue",
 })
+STYLE_UI_EXTENSIONS = frozenset({".css", ".less", ".sass", ".scss"})
+UI_EXTENSIONS = INTERACTIVE_UI_EXTENSIONS | STYLE_UI_EXTENSIONS
 DOC_EXTENSIONS = frozenset({".md", ".mdx", ".txt", ".rst"})
 SENSITIVE_PATH = re.compile(
     r"(?:^|/)(?:[^/]*(?:auth(?!ors?\b)|billing|secret|schema|migrat)[^/]*|\.github/workflows)(?:/|$)",
@@ -52,13 +55,17 @@ PATPAT_TRIGGER = re.compile(
 VERIFY_CMD = re.compile(
     r"\b(?:pytest|unittest|jest|vitest|playwright\s+test|cypress\s+run|tsc|eslint|ruff|mypy|flake8|cargo\s+(?:test|check)|"
     r"go\s+test|node\s+--test|"
-    r"npm\s+(?:(?:--workspace(?:=|\s+)\S+|-w\s+\S+)\s+)*(?:test|run\s+(?:test|build|lint|typecheck|check(?::\S+)?))|"
-    r"pnpm\s+(?:(?:--filter(?:=|\s+)\S+|-F\s+\S+)\s+)*(?:run\s+)?(?:test|build|lint|typecheck|check(?::\S+)?)|"
-    r"yarn\s+(?:workspace\s+\S+\s+)?(?:run\s+)?(?:test|build|lint|typecheck|check(?::\S+)?)|"
+    r"npm\s+(?:(?:--workspace(?:=|\s+)\S+|-w\s+\S+)\s+)*(?:test|run\s+(?:test|test:e2e|e2e|build|lint|typecheck|check(?::\S+)?))|"
+    r"pnpm\s+(?:(?:--filter(?:=|\s+)\S+|-F\s+\S+)\s+)*(?:run\s+)?(?:test|test:e2e|e2e|build|lint|typecheck|check(?::\S+)?)|"
+    r"yarn\s+(?:workspace\s+\S+\s+)?(?:run\s+)?(?:test|test:e2e|e2e|build|lint|typecheck|check(?::\S+)?)|"
     r"next\s+build|validate\.py|run_ci_suite\.py|verify_|--self-test)\b",
     re.IGNORECASE,
 )
-PLAYWRIGHT_CMD = re.compile(r"\b(?:playwright\s+test|cypress\s+run)\b", re.IGNORECASE)
+PLAYWRIGHT_CMD = re.compile(
+    r"\b(?:playwright\s+test|cypress\s+run|"
+    r"(?:npm|pnpm|yarn)\s+(?:(?:--workspace(?:=|\s+)\S+|-w\s+\S+|--filter(?:=|\s+)\S+|-F\s+\S+|workspace\s+\S+)\s+)*(?:run\s+)?(?:test:e2e|e2e))\b",
+    re.IGNORECASE,
+)
 VERIFIED_CLAIM = re.compile(
     r"(?:\bverified\b|\ball\s+tests?\s+pass(?:ed|ing)?\b|เรียบร้อยแล้ว|ผ่านทั้งหมด|ผ่านครบ|ตรวจยืนยันแล้ว)",
     re.IGNORECASE,
@@ -74,6 +81,15 @@ AUTH_WALL_HINT = re.compile(
 )
 REVIEW_ERROR_HINT = re.compile(
     r"(?:RESOURCE_EXHAUSTED|HTTP\s*429|\b429\b\s*(?:Too\s+Many|rate)|rate\s*limit\s+exceeded|Encountered\s+error\s+in\s+step)",
+    re.IGNORECASE,
+)
+REVIEW_PASS_HINT = re.compile(
+    r"Verdict[:\s\*`]+(?:pass|approve[d]?)\b",
+    re.IGNORECASE,
+)
+REVIEW_REJECT_HINT = re.compile(
+    r"(?:Verdict[:\s\*`]+(?:changes[-_\s]?required|changes[-_\s]?requested|request[-_\s]?changes|fail|block|reject)\b|"
+    r"(?:^|\n)[ \t#*\->`]*(?:CHANGES_REQUESTED|REQUEST_CHANGES|REQUEST\s+CHANGES)\b)",
     re.IGNORECASE,
 )
 NONZERO_EXIT_HINT = re.compile(r"(?:exit(?:ed\s+with)?\s+code\s*[:=]?\s*[1-9]\d*|returncode\s*[:=]?\s*[1-9]\d*)", re.IGNORECASE)
@@ -198,6 +214,50 @@ def _window_has_review_error(window_recs: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _basename(path_str: str) -> str:
+    return Path(path_str.replace("\\", "/")).name
+
+
+def _window_review_outcome(window_recs: list[dict[str, Any]]) -> str:
+    """Classify a patpat-reviewer follow-up window as 'error', 'changes_requested', or 'ok'."""
+    if _window_has_review_error(window_recs):
+        return "error"
+    for r in window_recs:
+        # Stop scanning if a subsequent patpat-reviewer invocation starts in this window.
+        for name, args in _extract_tool_calls(r):
+            if name in ("invoke_subagent", "agent"):
+                tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
+                if "patpat-reviewer" in tname:
+                    return "ok"
+        rtype = r.get("type")
+        if rtype in ("PLANNER_RESPONSE", "USER_INPUT") or r.get("role") == "assistant":
+            continue
+        c = r.get("content")
+        if isinstance(c, str):
+            if r.get("role") == "user":
+                continue
+            body = c.split("content=", 1)[1] if "content=" in c else c
+            if REVIEW_PASS_HINT.search(body):
+                return "ok"
+            if REVIEW_REJECT_HINT.search(body):
+                return "changes_requested"
+        elif isinstance(c, list):
+            for block in c:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    txt = str(block.get("text") or block.get("content") or "")
+                    if REVIEW_PASS_HINT.search(txt):
+                        return "ok"
+                    if REVIEW_REJECT_HINT.search(txt):
+                        return "changes_requested"
+    return "ok"
+
+
+def _has_open_ui_gate(ui_files: list[str]) -> bool:
+    return any(Path(f.replace("\\", "/")).suffix.lower() in INTERACTIVE_UI_EXTENSIONS for f in ui_files) or (
+        len(ui_files) >= MULTI_FILE_REVIEW_THRESHOLD
+    )
+
+
 def _norm_lower(path_str: str) -> str:
     return path_str.replace("\\", "/").lower()
 
@@ -217,44 +277,111 @@ def analyze_transcript_turn(
         utext = _extract_user_text(records[last_user_idx]) or ""
         patpat_active_this_turn = bool(PATPAT_TRIGGER.search(utext))
 
-    # Track prior unclosed high-risk gate in the same conversation if /patpat was ever used.
-    patpat_seen_earlier = False
+    # Track prior unclosed high-risk gates across turns without leaking into unrelated casual turns.
+    turn_patpat_active = False
     unclosed_sensitive_files: list[str] = []
+    unclosed_behavioral_files: list[str] = []
+    unclosed_ui_files: list[str] = []
     unclosed_review_failed = False
+    unclosed_review_rejected = False
 
     if last_user_idx > 0:
         prior_review_ok = False
+        prior_browser_ok = False
         for idx, rec in enumerate(records[:last_user_idx]):
             utext = _extract_user_text(rec)
-            if utext and PATPAT_TRIGGER.search(utext):
-                patpat_seen_earlier = True
+            if utext is not None:
+                # Flush already-passed gates and sub-threshold scratch lists at turn boundaries.
+                if prior_review_ok:
+                    unclosed_sensitive_files.clear()
+                    unclosed_behavioral_files.clear()
+                    unclosed_review_failed = False
+                    unclosed_review_rejected = False
+                    prior_review_ok = False
+                if prior_browser_ok:
+                    unclosed_ui_files.clear()
+                    prior_browser_ok = False
+                if (
+                    not unclosed_sensitive_files
+                    and len(unclosed_behavioral_files) < MULTI_FILE_REVIEW_THRESHOLD
+                    and not unclosed_review_failed
+                    and not unclosed_review_rejected
+                ):
+                    unclosed_behavioral_files.clear()
+                if not _has_open_ui_gate(unclosed_ui_files):
+                    unclosed_ui_files.clear()
+                turn_patpat_active = bool(PATPAT_TRIGGER.search(utext))
+                continue
+            content_str = rec.get("content") if isinstance(rec.get("content"), str) else ""
+            if (rec.get("type") == "GENERIC" or rec.get("role") == "tool") and AUTH_WALL_HINT.search(content_str):
+                prior_browser_ok = False
             for name, args in _extract_tool_calls(rec):
                 if name == "read_file":
                     p = _norm_lower(_extract_path(args) or "")
                     if "skills/patpat/skill.md" in p or "skills/patpat-loop/skill.md" in p:
-                        patpat_seen_earlier = True
-                if not patpat_seen_earlier:
+                        turn_patpat_active = True
+                prior_gate_open = bool(
+                    unclosed_sensitive_files
+                    or len(unclosed_behavioral_files) >= MULTI_FILE_REVIEW_THRESHOLD
+                    or unclosed_review_failed
+                    or unclosed_review_rejected
+                    or _has_open_ui_gate(unclosed_ui_files)
+                )
+                if not turn_patpat_active and not prior_gate_open:
                     continue
                 if name in EDIT_TOOLS:
                     p = _extract_path(args)
-                    if p and SENSITIVE_PATH.search(p.replace("\\", "/")):
-                        if p not in unclosed_sensitive_files:
-                            unclosed_sensitive_files.append(p)
-                        prior_review_ok = False
-                        unclosed_review_failed = False
-                if name in ("invoke_subagent", "agent"):
+                    if p:
+                        suf = Path(p.replace("\\", "/")).suffix.lower()
+                        if SENSITIVE_PATH.search(p.replace("\\", "/")):
+                            if p not in unclosed_sensitive_files:
+                                unclosed_sensitive_files.append(p)
+                            prior_review_ok = False
+                            unclosed_review_failed = False
+                        if suf not in DOC_EXTENSIONS:
+                            if p not in unclosed_behavioral_files:
+                                unclosed_behavioral_files.append(p)
+                            prior_review_ok = False
+                            unclosed_review_failed = False
+                        if suf in UI_EXTENSIONS:
+                            if p not in unclosed_ui_files:
+                                unclosed_ui_files.append(p)
+                            prior_browser_ok = False
+                elif name in SHELL_TOOLS:
+                    cmd = str(args.get("CommandLine") or args.get("command") or "")
+                    if PLAYWRIGHT_CMD.search(cmd):
+                        next_rec = records[idx + 1] if idx + 1 < last_user_idx else {}
+                        if not _record_has_tool_error(next_rec):
+                            prior_browser_ok = True
+                elif name in ("invoke_subagent", "agent"):
                     tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
                     if "patpat-reviewer" in tname:
-                        window = records[idx + 1 : min(len(records), idx + 6)]
-                        if _window_has_review_error(window):
+                        window = records[idx + 1 : min(last_user_idx, idx + 16)]
+                        outcome = _window_review_outcome(window)
+                        if outcome == "error":
                             unclosed_review_failed = True
+                            prior_review_ok = False
+                        elif outcome == "changes_requested":
+                            unclosed_review_rejected = True
                             prior_review_ok = False
                         else:
                             prior_review_ok = True
                             unclosed_review_failed = False
+                            unclosed_review_rejected = False
+                    elif tname == "browser":
+                        prior_browser_ok = True
+                elif any(bt in name for bt in BROWSER_TOOLS):
+                    prior_browser_ok = True
         if prior_review_ok:
             unclosed_sensitive_files.clear()
+            unclosed_behavioral_files.clear()
             unclosed_review_failed = False
+            unclosed_review_rejected = False
+        elif len(unclosed_behavioral_files) < MULTI_FILE_REVIEW_THRESHOLD and not unclosed_review_rejected:
+            # Only carry multi-file behavioral batches (>=4) or unresolved CHANGES_REQUESTED across turns.
+            unclosed_behavioral_files.clear()
+        if prior_browser_ok:
+            unclosed_ui_files.clear()
 
     turn_records = records[last_user_idx:] if last_user_idx >= 0 else records
     edited_files: list[str] = []
@@ -264,6 +391,7 @@ def analyze_transcript_turn(
     last_verify_pass_pos = -1
     last_review_pos = -1
     review_failed = False
+    review_rejected = False
     browser_pos = -1
     browser_hit_auth_wall = False
     had_shell_activity = False
@@ -303,8 +431,10 @@ def analyze_transcript_turn(
                 tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
                 if "patpat-reviewer" in tname:
                     last_review_pos = pos
-                    window = turn_records[pos + 1 : min(len(turn_records), pos + 6)]
-                    review_failed = _window_has_review_error(window)
+                    window = turn_records[pos + 1 : min(len(turn_records), pos + 16)]
+                    outcome = _window_review_outcome(window)
+                    review_failed = outcome == "error"
+                    review_rejected = outcome == "changes_requested"
                 elif tname == "browser":
                     browser_pos = pos
                     browser_hit_auth_wall = False
@@ -312,11 +442,22 @@ def analyze_transcript_turn(
                 browser_pos = pos
                 browser_hit_auth_wall = False
 
+    has_unclosed_ui = _has_open_ui_gate(unclosed_ui_files)
+
     return {
         "patpat_active": patpat_active_this_turn,
-        "has_unclosed_prior_gate": bool(unclosed_sensitive_files or unclosed_review_failed),
+        "has_unclosed_prior_gate": bool(
+            unclosed_sensitive_files
+            or unclosed_behavioral_files
+            or unclosed_review_failed
+            or unclosed_review_rejected
+            or has_unclosed_ui
+        ),
         "unclosed_sensitive_files": unclosed_sensitive_files,
+        "unclosed_behavioral_files": unclosed_behavioral_files,
+        "unclosed_ui_files": unclosed_ui_files if has_unclosed_ui else [],
         "unclosed_review_failed": unclosed_review_failed,
+        "unclosed_review_rejected": unclosed_review_rejected,
         "edited_files": edited_files,
         "edit_last_pos": edit_last_pos,
         "had_shell_activity": had_shell_activity,
@@ -325,6 +466,7 @@ def analyze_transcript_turn(
         "last_verify_pass_pos": last_verify_pass_pos,
         "last_review_pos": last_review_pos,
         "review_failed": review_failed,
+        "review_rejected": review_rejected,
         "browser_pos": browser_pos,
         "browser_hit_auth_wall": browser_hit_auth_wall,
     }
@@ -385,6 +527,8 @@ def _categorize_violation(msg: str) -> str:
         return "stale_verify"
     if low.startswith("failed review gate"):
         return "failed_review_gate"
+    if low.startswith("unresolved review"):
+        return "unresolved_review"
     if low.startswith("unreviewed"):
         return "unreviewed_edits"
     if low.startswith("unverified ui"):
@@ -394,18 +538,27 @@ def _categorize_violation(msg: str) -> str:
     return "other"
 
 
-def _record_friction(cwd_str: str | None, violations: list[str]) -> None:
+def _record_friction(cwd_str: str | None, violations: list[str], files: list[str] | None = None) -> None:
     """Fail-silent repo-scoped atomic friction recorder in `<git-dir>/patpat/friction-inbox.jsonl`."""
     gdir = _resolve_git_dir(cwd_str)
     if gdir is None or not violations:
         return
     tmp_path: Path | None = None
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    basenames = list(dict.fromkeys(_basename(f) for f in (files or []) if f))[:4]
     try:
         inbox = gdir / "patpat" / "friction-inbox.jsonl"
         inbox.parent.mkdir(parents=True, exist_ok=True)
-        existing = inbox.read_text(encoding="utf-8", errors="replace").splitlines() if inbox.is_file() else []
+        existing = inbox.read_text(encoding="utf-8-sig", errors="replace").splitlines() if inbox.is_file() else []
         for msg in violations:
-            existing.append(json.dumps({"category": _categorize_violation(msg), "reason": msg[:200]}))
+            entry: dict[str, Any] = {
+                "ts": ts,
+                "category": _categorize_violation(msg),
+                "reason": msg[:200],
+            }
+            if basenames:
+                entry["files"] = basenames
+            existing.append(json.dumps(entry))
         trimmed = existing[-MAX_FRICTION_INBOX_LINES:]
         fd, tmp_name = tempfile.mkstemp(prefix=".friction-", suffix=".tmp", dir=str(inbox.parent))
         tmp_path = Path(tmp_name)
@@ -478,42 +631,69 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     # 2. Freshness / Stale Verify Bluff (C3) — ignores trailing doc-only edits
     if behavioral_edits and facts["last_behavioral_edit_pos"] > facts["last_verify_pass_pos"] and claims_verified:
         stale_edits = [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_verify_pass_pos"]] or behavioral_edits
-        names = ", ".join(Path(f).name for f in stale_edits[:4])
+        names = ", ".join(_basename(f) for f in stale_edits[:4])
         violations.append(
             f"Stale verify: edited ({names}) after last passing check while claiming verified; run a fresh check or report 'implemented but not verified'."
         )
 
-    # 3. Missing / 429-Failed Cold-Context Review Gate (sensitive or >=4 behavioral files)
+    # 3. Missing / 429-Failed / Unresolved Cold-Context Review Gate (sensitive, >=4 behavioral, or CHANGES_REQUESTED)
     all_sensitive = list(dict.fromkeys([*sensitive_edits, *facts["unclosed_sensitive_files"]]))
-    needs_review = bool(all_sensitive) or len(behavioral_edits) >= MULTI_FILE_REVIEW_THRESHOLD
-    review_current = facts["last_review_pos"] > facts["last_behavioral_edit_pos"] and not facts["review_failed"]
+    all_behavioral = list(dict.fromkeys([*behavioral_edits, *facts["unclosed_behavioral_files"]]))
+    review_rejected = bool(facts["review_rejected"] or (facts["unclosed_review_rejected"] and facts["last_review_pos"] < 0))
+    needs_review = bool(all_sensitive) or len(all_behavioral) >= MULTI_FILE_REVIEW_THRESHOLD or review_rejected
+    review_current = (
+        facts["last_review_pos"] > facts["last_behavioral_edit_pos"]
+        and not facts["review_failed"]
+        and not review_rejected
+    )
     if needs_review and not review_current and not has_unverified_disclosure:
         post_review_edits = (
             [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_review_pos"]]
             if facts["last_review_pos"] >= 0 and not facts["review_failed"]
             else []
         )
-        display_files = post_review_edits or all_sensitive or behavioral_edits
-        targets = ", ".join(Path(f).name for f in display_files[:4])
-        if facts["review_failed"] or facts["unclosed_review_failed"]:
+        display_files = post_review_edits or all_sensitive or all_behavioral
+        targets = ", ".join(_basename(f) for f in display_files[:4])
+        if facts["review_failed"] or (facts["unclosed_review_failed"] and facts["last_review_pos"] < 0):
             violations.append(
                 f"Failed review gate: cold-context patpat-reviewer errored (e.g. 429) on high-risk edits ({targets}); retry review or explicitly disclose unreviewed status."
             )
-        elif (all_sensitive or len(behavioral_edits) >= MULTI_FILE_REVIEW_THRESHOLD) and (edited or claims_verified):
+        elif review_rejected:
+            if post_review_edits:
+                violations.append(
+                    f"Unresolved review findings ({targets}): post-feedback edits still require a fresh cold-context patpat-reviewer pass."
+                )
+            else:
+                violations.append(
+                    f"Unresolved review findings ({targets}): patpat-reviewer requested changes; fix findings and re-run cold-context patpat-reviewer before finalizing."
+                )
+        elif (all_sensitive or len(all_behavioral) >= MULTI_FILE_REVIEW_THRESHOLD) and (
+            edited or facts["had_shell_activity"] or claims_verified
+        ):
             violations.append(
                 f"Unreviewed high-risk/multi-file edits ({targets}): run cold-context patpat-reviewer before finalizing."
             )
 
-    # 4. Theatre Browser Verification Gate (UI edited without authenticated live check)
-    if ui_edits and claims_verified:
-        if facts["browser_pos"] < facts["last_ui_edit_pos"]:
+    # 4. Diff-Scoped UI & Theatre Browser Verification Gate
+    # Pure CSS/style tweaks (<4 files) stay exempt unless explicitly claiming verified;
+    # interactive UI components (.tsx/.jsx/.vue/.svelte/.html) or >=4 UI files require live browser/E2E proof
+    # or honest 'partially verified' disclosure.
+    all_ui_edits = list(dict.fromkeys([*ui_edits, *facts["unclosed_ui_files"]]))
+    has_interactive_ui = any(Path(f.replace("\\", "/")).suffix.lower() in INTERACTIVE_UI_EXTENSIONS for f in all_ui_edits)
+    ui_gate_triggered = bool(all_ui_edits) and not has_unverified_disclosure and (
+        claims_verified
+        or ((has_interactive_ui or len(all_ui_edits) >= MULTI_FILE_REVIEW_THRESHOLD) and (bool(edited) or facts["had_shell_activity"]))
+    )
+    if ui_gate_triggered:
+        browser_clears_ui = facts["browser_pos"] >= 0 and facts["browser_pos"] >= facts["last_ui_edit_pos"]
+        if not browser_clears_ui:
             post_browser_ui = (
-                [f for f in ui_edits if edit_last_pos.get(f, -1) > facts["browser_pos"]]
+                [f for f in all_ui_edits if edit_last_pos.get(f, -1) > facts["browser_pos"]]
                 if facts["browser_pos"] >= 0
-                else ui_edits
-            ) or ui_edits
+                else all_ui_edits
+            ) or all_ui_edits
             violations.append(
-                f"Unverified UI edits ({', '.join(Path(f).name for f in post_browser_ui[:4])}): inspect live UI in browser before claiming verified, or report 'partially verified'."
+                f"Unverified UI edits ({', '.join(_basename(f) for f in post_browser_ui[:4])}): inspect live UI in browser or run E2E before finalizing, or report 'partially verified'."
             )
         elif facts["browser_hit_auth_wall"]:
             violations.append(
@@ -522,7 +702,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
 
     if not violations:
         return "allow", None
-    _record_friction(cwd_str, violations)
+    _record_friction(cwd_str, violations, edited or all_behavioral or all_ui_edits)
     return "continue", "Patpat stop gate: " + " | ".join(violations)
 
 
@@ -775,9 +955,9 @@ def self_test() -> int:
         if dec != "continue" or not inbox_file.is_file():
             raise AssertionError("expected friction inbox record in temp repo .git/patpat/")
         rec = json.loads(inbox_file.read_text(encoding="utf-8").splitlines()[0])
-        if rec.get("category") != "syntax_error":
-            raise AssertionError(f"unexpected friction category: {rec}")
-        _record_friction(str(f_repo), [f"Unverified UI edits ({i}.tsx)" for i in range(110)])
+        if rec.get("category") != "syntax_error" or not rec.get("ts") or "broken.py" not in (rec.get("files") or []):
+            raise AssertionError(f"unexpected friction record: {rec}")
+        _record_friction(str(f_repo), [f"Unverified UI edits ({i}.tsx)" for i in range(110)], ["a.tsx"])
         lines = inbox_file.read_text(encoding="utf-8").splitlines()
         if len(lines) != MAX_FRICTION_INBOX_LINES:
             raise AssertionError(f"expected {MAX_FRICTION_INBOX_LINES} capped lines, got {len(lines)}")
@@ -788,6 +968,131 @@ def self_test() -> int:
         _record_friction(str(bad_wt), ["Stale verify: x.ts"])
         if stale_target.exists():
             raise AssertionError("stale gitdir pointer must not create directories outside repo")
+
+        # 16. Diff-scoped UI gate: pure CSS tweak (<4 files, non-verified wording) stays allow;
+        # interactive .tsx edit blocks even without saying "verified" unless 'partially verified' or E2E/browser ran.
+        css_file = tmp / "tokens.css"
+        css_file.write_text(":root { --accent: #0f52ba; }\n", encoding="utf-8")
+        t_css = write_t("css_only.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat tweak token</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(css_file)}}]},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_css), "lastUserInput": "/patpat tweak token", "finalModelOutput": "Updated accent token."})
+        if dec != "allow":
+            raise AssertionError(f"pure CSS tweak without verified claim must stay allow, got {dec!r} {r!r}")
+
+        t_tsx = write_t("tsx_no_claim.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat add lightbox</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(good_ui)}}]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm run build"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_tsx), "lastUserInput": "/patpat add lightbox", "finalModelOutput": "Done."})
+        if dec != "continue" or "Unverified UI edits (App.tsx)" not in (r or ""):
+            raise AssertionError(f"interactive .tsx edit without browser proof must block even on 'Done', got {dec!r} {r!r}")
+        dec_partial, _ = evaluate_stop_gate({"transcriptPath": str(t_tsx), "lastUserInput": "/patpat add lightbox", "finalModelOutput": "Done (partially verified: build passed, browser click not run)."})
+        if dec_partial != "allow":
+            raise AssertionError("honest partially verified disclosure must allow interactive UI turn")
+
+        # 17. npm/pnpm/yarn run test:e2e clears UI gate
+        t_e2e = write_t("e2e_pass.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat add lightbox</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(good_ui)}}]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm --workspace=apps/web run test:e2e"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_e2e), "lastUserInput": "/patpat add lightbox", "finalModelOutput": "Verified"})
+        if dec != "allow":
+            raise AssertionError(f"passing npm run test:e2e must clear UI gate, got {dec!r} {r!r}")
+
+        # 18. Cross-turn carry for >=4 behavioral edits & unaddressed CHANGES_REQUESTED
+        t_carry = write_t("carry_multi.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat refactor</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(tmp / "f1.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f2.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f3.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f4.ts")}},
+            ]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>continue</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm test"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_carry), "lastUserInput": "continue", "finalModelOutput": "Done"})
+        if dec != "continue" or "Unreviewed high-risk/multi-file edits" not in (r or ""):
+            raise AssertionError(f"expected cross-turn carry for 4-file edit, got {dec!r} {r!r}")
+
+        t_rej = write_t("review_rejected.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat fix</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "f1.ts")}}]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}}]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=rev content=Verdict: CHANGES_REQUESTED\nFix null guard."},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_rej), "lastUserInput": "/patpat fix", "finalModelOutput": "Done"})
+        if dec != "continue" or "Unresolved review findings" not in (r or ""):
+            raise AssertionError(f"expected unresolved review findings block, got {dec!r} {r!r}")
+
+        # 19. Post-CHANGES_REQUESTED edit without re-review must STILL block (single-turn & cross-turn),
+        # and re-running patpat-reviewer with Verdict: pass clears it.
+        t_rej_edit = write_t("review_rejected_edit.jsonl", json.loads("[" + ",".join(t_rej.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "f1.ts")}}]},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_rej_edit), "lastUserInput": "/patpat fix", "finalModelOutput": "Done"})
+        if dec != "continue" or "Unresolved review findings" not in (r or ""):
+            raise AssertionError(f"post-CHANGES_REQUESTED edit without re-review must block, got {dec!r} {r!r}")
+
+        t_rej_cross = write_t("review_rejected_cross.jsonl", json.loads("[" + ",".join(t_rej_edit.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>continue</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm test"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_rej_cross), "lastUserInput": "continue", "finalModelOutput": "Verified"})
+        if dec != "continue" or "Unresolved review findings" not in (r or ""):
+            raise AssertionError(f"cross-turn post-CHANGES_REQUESTED edit must still block, got {dec!r} {r!r}")
+
+        t_rej_cleared = write_t("review_rejected_cleared.jsonl", json.loads("[" + ",".join(t_rej_edit.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}}]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=rev content=Verdict: pass\nVerified CHANGES_REQUESTED detection; no reason to request changes."},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_rej_cleared), "lastUserInput": "/patpat fix", "finalModelOutput": "Done"})
+        if dec != "allow":
+            raise AssertionError(f"Verdict: pass mentioning CHANGES_REQUESTED/request changes must allow, got {dec!r} {r!r}")
+
+        # 20. Casual non-/patpat turns after a clean 1-file /patpat turn must NOT accumulate into a 4-file block (C5).
+        t_casual_iso = write_t("casual_iso.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat quick fix</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "a.ts")}}]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak b</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "b.ts")}}]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak c</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "c.ts")}}]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak d</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "d.ts")}}]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak e</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "e.ts")}}]},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_casual_iso), "lastUserInput": "tweak e", "finalModelOutput": "Done"})
+        if dec != "allow":
+            raise AssertionError(f"casual non-patpat turns must never accumulate across turns, got {dec!r} {r!r}")
+
+        # 21. Windows backslash path basename extraction must not leak full path or username.
+        if _basename(r"C:\Users\alice\repo\App.tsx") != "App.tsx":
+            raise AssertionError("Windows backslash basename extraction failed")
+
+        # 22. Passed Turn 1 sensitive gate must NOT be resurrected by casual Turn 2/3 edits.
+        t_no_resurrect = write_t("no_resurrect.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat fix mig</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(mig)}}]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}}]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=rev content=Verdict: pass"},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak a</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "a.ts")}}]},
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>tweak b</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "b.ts")}}]},
+        ])
+        dec, r = evaluate_stop_gate({"transcriptPath": str(t_no_resurrect), "lastUserInput": "tweak b", "finalModelOutput": "Done"})
+        if dec != "allow":
+            raise AssertionError(f"passed Turn 1 sensitive gate must not be resurrected by casual Turn 2/3 edits, got {dec!r} {r!r}")
 
     print("patpat_stop_gate self-test: ok")
     return 0
