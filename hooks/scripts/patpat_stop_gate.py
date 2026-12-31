@@ -35,6 +35,15 @@ EDIT_TOOLS = {
 }
 SHELL_TOOLS = {"run_command", "bash", "shell", "terminal", "exec"}
 BROWSER_TOOLS = {"browser", "chrome_devtools", "chrome-devtools"}
+SUBAGENT_INVOKE_TOOLS = {"invoke_subagent", "agent", "task"}
+SUBAGENT_MESSAGE_TOOLS = {"send_message", "sendmessage", "message_agent"}
+SUBAGENT_ID_RE = re.compile(
+    r'"?(?:conversationId|conversation_id|agentId|agent_id)"?\s*[:=]\s*"?([A-Za-z0-9_-]{8,})"?',
+    re.IGNORECASE,
+)
+BROWSER_HOST_FACTS_RE = re.compile(
+    r"content=\[BROWSER_HOST_FACTS\s+subagent=([A-Za-z0-9_-]{8,})\]",
+)
 
 INTERACTIVE_UI_EXTENSIONS = frozenset({
     ".astro", ".ejs", ".erb", ".hbs", ".htm", ".html",
@@ -158,22 +167,28 @@ def _normalize_args(args: Any) -> dict[str, Any]:
     return {k: _decode_arg_value(v) for k, v in args.items()}
 
 
-def _extract_tool_calls(rec: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    calls: list[tuple[str, dict[str, Any]]] = []
+def _extract_tool_calls_with_ids(rec: dict[str, Any]) -> list[tuple[str, dict[str, Any], str | None]]:
+    calls: list[tuple[str, dict[str, Any], str | None]] = []
     if rec.get("type") == "PLANNER_RESPONSE" and isinstance(rec.get("tool_calls"), list):
         for tc in rec["tool_calls"]:
             if not isinstance(tc, dict):
                 continue
             name = str(tc.get("name") or "").strip().lower()
             args = _normalize_args(tc.get("args") or tc.get("arguments") or {})
-            calls.append((name, args))
+            call_id = tc.get("id") if isinstance(tc.get("id"), str) else None
+            calls.append((name, args, call_id))
     elif rec.get("role") == "assistant" and isinstance(rec.get("content"), list):
         for block in rec["content"]:
             if isinstance(block, dict) and block.get("type") == "tool_use":
                 name = str(block.get("name") or "").strip().lower()
                 args = _normalize_args(block.get("input") or {})
-                calls.append((name, args))
+                call_id = block.get("id") if isinstance(block.get("id"), str) else None
+                calls.append((name, args, call_id))
     return calls
+
+
+def _extract_tool_calls(rec: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    return [(name, args) for name, args, _ in _extract_tool_calls_with_ids(rec)]
 
 
 def _extract_path(args: dict[str, Any]) -> str | None:
@@ -218,17 +233,140 @@ def _basename(path_str: str) -> str:
     return Path(path_str.replace("\\", "/")).name
 
 
-def _window_review_outcome(window_recs: list[dict[str, Any]]) -> str:
+def _format_targets(files: list[str], limit: int = 4) -> str:
+    return ", ".join(list(dict.fromkeys(_basename(f) for f in files if f))[:limit])
+
+
+def _extract_subagent_id_from_text(txt: str) -> str | None:
+    m = SUBAGENT_ID_RE.search(txt)
+    return m.group(1) if m else None
+
+
+def _extract_subagent_id(rec: dict[str, Any]) -> str | None:
+    content = rec.get("content")
+    if isinstance(content, str):
+        return _extract_subagent_id_from_text(content)
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict):
+                sid = _extract_subagent_id_from_text(str(block.get("text") or block.get("content") or ""))
+                if sid:
+                    return sid
+    return None
+
+
+def _classify_subagent_role(args: dict[str, Any]) -> str | None:
+    tname = str(args.get("TypeName") or args.get("subagent_type") or args.get("type_name") or "").strip().lower()
+    if "patpat-reviewer" in tname:
+        return "patpat-reviewer"
+    if tname == "browser":
+        return "browser"
+    return None
+
+
+def _extract_subagent_target_id(args: dict[str, Any]) -> str:
+    for key in ("Recipient", "recipient", "to", "resume", "agent_id", "agentId", "conversationId", "conversation_id"):
+        val = args.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
+def _build_subagent_role_map(records: list[dict[str, Any]]) -> dict[str, str]:
+    """Map spawned subagent IDs to 'patpat-reviewer' or 'browser' across hosts (Antigravity, Claude Code, etc.)."""
+    role_map: dict[str, str] = {}
+    n_recs = len(records)
+    for idx, rec in enumerate(records):
+        content = rec.get("content")
+        if rec.get("type") == "SYSTEM_MESSAGE" and isinstance(content, str) and "sender=system " in content:
+            m = BROWSER_HOST_FACTS_RE.search(content)
+            if m:
+                role_map.setdefault(m.group(1), "browser")
+
+        calls = _extract_tool_calls_with_ids(rec)
+        if not calls:
+            continue
+        subagent_calls = [
+            (k, _classify_subagent_role(args), call_id)
+            for k, (name, args, call_id) in enumerate(calls)
+            if name in SUBAGENT_INVOKE_TOOLS
+        ]
+        if not any(role for _, role, _ in subagent_calls):
+            continue
+
+        if rec.get("role") == "assistant":
+            # Claude Code: batched tool_result blocks in following role=="user" record(s); match by tool_use_id first.
+            by_id: dict[str, str] = {}
+            positional: list[str | None] = []
+            for probe in range(idx + 1, min(n_recs, idx + 4)):
+                prec = records[probe]
+                if prec.get("role") == "assistant" or _extract_user_text(prec) is not None:
+                    break
+                pcontent = prec.get("content")
+                if isinstance(pcontent, list):
+                    for block in pcontent:
+                        if isinstance(block, dict) and block.get("type") == "tool_result":
+                            sid = _extract_subagent_id_from_text(str(block.get("text") or block.get("content") or ""))
+                            positional.append(sid)
+                            tuid = block.get("tool_use_id")
+                            if isinstance(tuid, str) and sid:
+                                by_id[tuid] = sid
+            for k, role, call_id in subagent_calls:
+                if not role:
+                    continue
+                sid = by_id.get(call_id) if call_id else (positional[k] if k < len(positional) else None)
+                if sid:
+                    role_map[sid] = role
+        else:
+            # Antigravity: collect contiguous GENERIC/tool response records in exact call order, skipping SYSTEM_MESSAGE.
+            responses: list[dict[str, Any]] = []
+            for probe in range(idx + 1, min(n_recs, idx + len(calls) + 6)):
+                prec = records[probe]
+                if prec.get("type") == "PLANNER_RESPONSE" or _extract_user_text(prec) is not None:
+                    break
+                if prec.get("type") == "GENERIC" or prec.get("role") == "tool":
+                    responses.append(prec)
+                    if len(responses) >= len(calls):
+                        break
+            for k, role, _ in subagent_calls:
+                if not role or k >= len(responses):
+                    continue
+                sid = _extract_subagent_id(responses[k])
+                if sid:
+                    role_map[sid] = role
+    return role_map
+
+
+def _resolve_subagent_call_role(
+    name: str,
+    args: dict[str, Any],
+    subagent_roles: dict[str, str],
+) -> str | None:
+    if name in SUBAGENT_INVOKE_TOOLS:
+        role = _classify_subagent_role(args)
+        if role:
+            return role
+        target_id = _extract_subagent_target_id(args)
+        return subagent_roles.get(target_id) if target_id else None
+    if name in SUBAGENT_MESSAGE_TOOLS:
+        target_id = _extract_subagent_target_id(args)
+        return subagent_roles.get(target_id) if target_id else None
+    return None
+
+
+def _window_review_outcome(
+    window_recs: list[dict[str, Any]],
+    subagent_roles: dict[str, str] | None = None,
+) -> str:
     """Classify a patpat-reviewer follow-up window as 'error', 'changes_requested', or 'ok'."""
     if _window_has_review_error(window_recs):
         return "error"
+    roles = subagent_roles or {}
     for r in window_recs:
-        # Stop scanning if a subsequent patpat-reviewer invocation starts in this window.
+        # Stop scanning if a subsequent patpat-reviewer invocation/reuse starts in this window.
         for name, args in _extract_tool_calls(r):
-            if name in ("invoke_subagent", "agent"):
-                tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
-                if "patpat-reviewer" in tname:
-                    return "ok"
+            if _resolve_subagent_call_role(name, args, roles) == "patpat-reviewer":
+                return "ok"
         rtype = r.get("type")
         if rtype in ("PLANNER_RESPONSE", "USER_INPUT") or r.get("role") == "assistant":
             continue
@@ -278,6 +416,7 @@ def analyze_transcript_turn(
         patpat_active_this_turn = bool(PATPAT_TRIGGER.search(utext))
 
     # Track prior unclosed high-risk gates across turns without leaking into unrelated casual turns.
+    subagent_roles = _build_subagent_role_map(records)
     turn_patpat_active = False
     unclosed_sensitive_files: list[str] = []
     unclosed_behavioral_files: list[str] = []
@@ -353,11 +492,11 @@ def analyze_transcript_turn(
                         next_rec = records[idx + 1] if idx + 1 < last_user_idx else {}
                         if not _record_has_tool_error(next_rec):
                             prior_browser_ok = True
-                elif name in ("invoke_subagent", "agent"):
-                    tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
-                    if "patpat-reviewer" in tname:
+                elif name in SUBAGENT_INVOKE_TOOLS or name in SUBAGENT_MESSAGE_TOOLS:
+                    role = _resolve_subagent_call_role(name, args, subagent_roles)
+                    if role == "patpat-reviewer":
                         window = records[idx + 1 : min(last_user_idx, idx + 16)]
-                        outcome = _window_review_outcome(window)
+                        outcome = _window_review_outcome(window, subagent_roles)
                         if outcome == "error":
                             unclosed_review_failed = True
                             prior_review_ok = False
@@ -368,7 +507,7 @@ def analyze_transcript_turn(
                             prior_review_ok = True
                             unclosed_review_failed = False
                             unclosed_review_rejected = False
-                    elif tname == "browser":
+                    elif role == "browser":
                         prior_browser_ok = True
                 elif any(bt in name for bt in BROWSER_TOOLS):
                     prior_browser_ok = True
@@ -427,15 +566,15 @@ def analyze_transcript_turn(
                         if PLAYWRIGHT_CMD.search(cmd):
                             browser_pos = pos
                             browser_hit_auth_wall = False
-            elif name in ("invoke_subagent", "agent"):
-                tname = str(args.get("TypeName") or args.get("subagent_type") or "").lower()
-                if "patpat-reviewer" in tname:
+            elif name in SUBAGENT_INVOKE_TOOLS or name in SUBAGENT_MESSAGE_TOOLS:
+                role = _resolve_subagent_call_role(name, args, subagent_roles)
+                if role == "patpat-reviewer":
                     last_review_pos = pos
                     window = turn_records[pos + 1 : min(len(turn_records), pos + 16)]
-                    outcome = _window_review_outcome(window)
+                    outcome = _window_review_outcome(window, subagent_roles)
                     review_failed = outcome == "error"
                     review_rejected = outcome == "changes_requested"
-                elif tname == "browser":
+                elif role == "browser":
                     browser_pos = pos
                     browser_hit_auth_wall = False
             elif any(bt in name for bt in BROWSER_TOOLS):
@@ -631,7 +770,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     # 2. Freshness / Stale Verify Bluff (C3) — ignores trailing doc-only edits
     if behavioral_edits and facts["last_behavioral_edit_pos"] > facts["last_verify_pass_pos"] and claims_verified:
         stale_edits = [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_verify_pass_pos"]] or behavioral_edits
-        names = ", ".join(_basename(f) for f in stale_edits[:4])
+        names = _format_targets(stale_edits)
         violations.append(
             f"Stale verify: edited ({names}) after last passing check while claiming verified; run a fresh check or report 'implemented but not verified'."
         )
@@ -653,7 +792,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
             else []
         )
         display_files = post_review_edits or all_sensitive or all_behavioral
-        targets = ", ".join(_basename(f) for f in display_files[:4])
+        targets = _format_targets(display_files)
         if facts["review_failed"] or (facts["unclosed_review_failed"] and facts["last_review_pos"] < 0):
             violations.append(
                 f"Failed review gate: cold-context patpat-reviewer errored (e.g. 429) on high-risk edits ({targets}); retry review or explicitly disclose unreviewed status."
@@ -693,7 +832,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
                 else all_ui_edits
             ) or all_ui_edits
             violations.append(
-                f"Unverified UI edits ({', '.join(_basename(f) for f in post_browser_ui[:4])}): inspect live UI in browser or run E2E before finalizing, or report 'partially verified'."
+                f"Unverified UI edits ({_format_targets(post_browser_ui)}): inspect live UI in browser or run E2E before finalizing, or report 'partially verified'."
             )
         elif facts["browser_hit_auth_wall"]:
             violations.append(
@@ -1093,6 +1232,102 @@ def self_test() -> int:
         dec, r = evaluate_stop_gate({"transcriptPath": str(t_no_resurrect), "lastUserInput": "tweak b", "finalModelOutput": "Done"})
         if dec != "allow":
             raise AssertionError(f"passed Turn 1 sensitive gate must not be resurrected by casual Turn 2/3 edits, got {dec!r} {r!r}")
+
+        # 23. Antigravity send_message reuse of browser & patpat-reviewer clears UI & review gates;
+        # messaging an unrelated research subagent must NOT clear either gate.
+        t_reuse = write_t("subagent_reuse.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "invoke_subagent", "arguments": {"TypeName": json.dumps("browser")}},
+                {"name": "invoke_subagent", "arguments": {"TypeName": json.dumps("patpat-reviewer")}},
+                {"name": "invoke_subagent", "arguments": {"TypeName": json.dumps("research")}},
+            ]},
+            {"type": "GENERIC", "content": 'Created the following subagent:\n{"conversationId": "7af778c0-7578-401a-a83c-c0db77b7c0be"}'},
+            {"type": "GENERIC", "content": 'Created the following subagent:\n{"conversationId": "cf2f94eb-ccb4-4cdc-ace1-8d04c7f5b709"}'},
+            {"type": "GENERIC", "content": 'Created the following subagent:\n{"conversationId": "11111111-2222-3333-4444-555555555555"}'},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}},
+                {"name": "edit_file", "arguments": {"Path": json.dumps(str(mig))}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "arguments": {"CommandLine": json.dumps("npm run build")}},
+            ]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "send_message", "arguments": {"Recipient": json.dumps("11111111-2222-3333-4444-555555555555"), "Message": json.dumps("check")}},
+            ]},
+        ])
+        dec_res, r_res = evaluate_stop_gate({"transcriptPath": str(t_reuse), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified"})
+        if dec_res != "continue" or "Unreviewed high-risk" not in (r_res or "") or "Unverified UI edits" not in (r_res or ""):
+            raise AssertionError(f"send_message to research subagent must NOT clear gates, got {dec_res!r} {r_res!r}")
+
+        t_reuse_ok = write_t("subagent_reuse_ok.jsonl", json.loads("[" + ",".join(t_reuse.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "send_message", "arguments": {"Recipient": json.dumps("7af778c0-7578-401a-a83c-c0db77b7c0be"), "Message": json.dumps("re-check UI")}},
+                {"name": "send_message", "arguments": {"Recipient": json.dumps("cf2f94eb-ccb4-4cdc-ace1-8d04c7f5b709"), "Message": json.dumps("re-review")}},
+            ]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=cf2f94eb-ccb4-4cdc-ace1-8d04c7f5b709 content=Verdict: pass"},
+        ])
+        dec_ok, r_ok = evaluate_stop_gate({"transcriptPath": str(t_reuse_ok), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Verified"})
+        if dec_ok != "allow":
+            raise AssertionError(f"send_message to known browser & patpat-reviewer must clear gates, got {dec_ok!r} {r_ok!r}")
+
+        # 24. Claude Code parallel Agent(Explore + patpat-reviewer) with reversed tool_use_id results,
+        # Agent(resume=...) & SendMessage(to=...) reuse, plus deduplicated basenames.
+        t_cc_par = write_t("claude_parallel.jsonl", [
+            {"role": "user", "content": "/patpat polish UI"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_rev", "name": "Agent", "input": {"subagent_type": "patpat-reviewer"}},
+                {"type": "tool_use", "id": "toolu_exp", "name": "Agent", "input": {"subagent_type": "Explore"}},
+                {"type": "tool_use", "id": "toolu_brw", "name": "Agent", "input": {"subagent_type": "browser"}},
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_exp", "content": "agentId: explore-11111111"},
+                {"type": "tool_result", "tool_use_id": "toolu_rev", "content": "agentId: reviewer-22222222"},
+                {"type": "tool_result", "tool_use_id": "toolu_brw", "content": "agentId: browser-33333333"},
+            ]},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_e1", "name": "Edit", "input": {"file_path": str(mig)}},
+                {"type": "tool_use", "id": "toolu_e2", "name": "Edit", "input": {"file_path": str(good_ui)}},
+            ]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_m1", "name": "SendMessage", "input": {"to": "explore-11111111", "message": "check"}}]},
+        ])
+        dec_exp, r_exp = evaluate_stop_gate({"transcriptPath": str(t_cc_par), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Done"})
+        if dec_exp != "continue" or "Unreviewed high-risk" not in (r_exp or "") or "Unverified UI edits" not in (r_exp or ""):
+            raise AssertionError(f"Explore agent must NOT be poisoned as reviewer/browser, got {dec_exp!r} {r_exp!r}")
+
+        t_cc_ok = write_t("claude_parallel_ok.jsonl", json.loads("[" + ",".join(t_cc_par.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "toolu_m2", "name": "Agent", "input": {"resume": "reviewer-22222222", "prompt": "re-review"}},
+                {"type": "tool_use", "id": "toolu_m3", "name": "SendMessage", "input": {"to": "browser-33333333", "message": "re-verify UI"}},
+            ]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_m2", "content": "Verdict: pass"}]},
+        ])
+        dec_cc, r_cc = evaluate_stop_gate({"transcriptPath": str(t_cc_ok), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Done"})
+        if dec_cc != "allow":
+            raise AssertionError(f"Claude Code Agent(resume) + SendMessage(to) must clear both gates, got {dec_cc!r} {r_cc!r}")
+        if _format_targets(["a/plugin.json", "b/plugin.json", "c/app.ts"]) != "plugin.json, app.ts":
+            raise AssertionError("duplicate basenames must be deduplicated in target list")
+
+        # 25. BROWSER_HOST_FACTS host-verified fallback registers browser even without invoke_subagent in tail,
+        # while prose mentioning BROWSER_HOST_FACTS from a research subagent must NOT poison role_map.
+        t_bhf = write_t("bhf.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat polish UI</USER_REQUEST>"},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=research-99999999 content=Audited BROWSER_HOST_FACTS_RE in patpat_stop_gate.py"},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] timestamp=2026-12-31T05:59:00Z sender=system priority=MESSAGE_PRIORITY_LOW content=[BROWSER_HOST_FACTS subagent=browser-88888888] Host-observed facts."},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "arguments": {"Path": json.dumps(str(good_ui))}}]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "send_message", "arguments": {"Recipient": json.dumps("research-99999999"), "Message": json.dumps("hi")}}]},
+        ])
+        dec_bhf_bad, r_bhf_bad = evaluate_stop_gate({"transcriptPath": str(t_bhf), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Done"})
+        if dec_bhf_bad != "continue" or "Unverified UI edits" not in (r_bhf_bad or ""):
+            raise AssertionError(f"prose mentioning BROWSER_HOST_FACTS must NOT poison research subagent, got {dec_bhf_bad!r} {r_bhf_bad!r}")
+
+        t_bhf_ok = write_t("bhf_ok.jsonl", json.loads("[" + ",".join(t_bhf.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "send_message", "arguments": {"Recipient": json.dumps("browser-88888888"), "Message": json.dumps("re-check")}}]},
+        ])
+        dec_bhf_ok, r_bhf_ok = evaluate_stop_gate({"transcriptPath": str(t_bhf_ok), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Done"})
+        if dec_bhf_ok != "allow":
+            raise AssertionError(f"host-verified BROWSER_HOST_FACTS subagent reuse must clear UI gate, got {dec_bhf_ok!r} {r_bhf_ok!r}")
 
     print("patpat_stop_gate self-test: ok")
     return 0
