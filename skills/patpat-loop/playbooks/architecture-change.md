@@ -2,9 +2,13 @@
 
 Read repository truth, shape before logic, smallest safe change, preserve safety, and [proof over proxy](../principles/proof-over-proxy.md).
 
+## Stateless pre-code grill mode
+
+When the user asks to grill or stress-test a fuzzy idea before writing a spec or editing code, stay **stateless** (zero workspace edits). Map the idea into a decision tree, settle repository facts yourself, and interview the user round-by-round across the **current unresolved frontier** (questions whose prerequisites are already answered, each with a recommended default) until ambiguity collapses; then hand the settled decisions cleanly to `patpat-architect` or `patpat-plan`.
+
 ## Requested opportunity scan
 
-Run this route only when the user explicitly asks to find architecture improvements. Scope to a user-named area; otherwise use recent Git change hotspots when history is useful. If neither exists, ask for a target area and stop rather than scanning the whole repository. Read relevant glossary or decision records if they exist. Return at most three candidates, each with current friction, source evidence, proposed boundary, expected effect on testability and locality, test payoff, confidence, and a compact before/after shape. Stop for the user to select a candidate before designing or implementing it.
+Run this route only when the user explicitly asks to find architecture improvements. Scope to a user-named area; otherwise use recent Git change hotspots when history is useful. If neither exists, ask for a target area and stop rather than scanning the whole repository. Read relevant glossary or decision records if they exist. Return at most three candidates, each with current friction, source evidence, proposed boundary, expected effect on testability and locality, test payoff, confidence, and a compact before/after shape. When dependency topology is non-trivial, offer to render the `<=3` candidates as a self-contained HTML/SVG visual via `patpat-repository-diagram`. Stop for the user to select a candidate before designing or implementing it.
 
 ## Shape screen
 

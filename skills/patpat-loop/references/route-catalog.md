@@ -8,6 +8,7 @@ When one request needs outputs from multiple rows, keep `patpat-loop` as orchest
 
 | Intent | Workflow | Playbook |
 | --- | --- | --- |
+| Route compass: ask which Patpat skill or sequence fits a situation (read-only) | Direct (`patpat-loop` / `patpat-inspect`) | Return 1–2 matched rows from this catalog without editing |
 | Read-only question, audit, or diagnosis-only defect | [`patpat-inspect`](../../patpat-inspect/SKILL.md) | [Investigation](../playbooks/investigation.md) |
 | Defective behavior with fix requested | [`patpat-debug`](../../patpat-debug/SKILL.md) | [Defect](../playbooks/defect.md); [Regression first](../playbooks/regression-first.md) for cheap deterministic reproducers |
 | Bounded feature or localized edit | [`patpat-change`](../../patpat-change/SKILL.md) | [Bounded change](../playbooks/bounded-change.md) |
