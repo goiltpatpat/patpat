@@ -35,6 +35,7 @@ Read [proof over proxy](../patpat-loop/principles/proof-over-proxy.md) and [lear
      - **Arm B (Domain-Only)**: minimal root + domain reference docs (removes generic behavioral instructions).
      - **Arm C (Minimal Root)**: minimal root only (workspace map + build/test commands).
    - **Pre-register the prune rule** before running (e.g., prune any section that fails to improve pass rate or introduces a regression across 3 isolated replicates per task, including 1 negative-control task).
+   - **Bitter Lesson rule-expiry:** Treat every prose rule as a temporary patch for an older model limitation. Periodically test deleting surviving prose rules on the current frontier model; if deletion does not increase defect rate, delete the rule permanently so instruction surfaces stay lean as models improve.
    - **Transcript file-open audit**: inspect whether agents actually read each referenced file during trials; unread files are dead weight.
    - **Blinded cross-vendor grading**: randomize and swap A/B order across passes to cancel position bias, flag verbosity bias (longer output is not better), and report Intention-to-Treat (ITT) outcomes including timeouts and aborted runs.
 
