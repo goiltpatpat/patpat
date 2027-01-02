@@ -38,7 +38,7 @@ Never edit files under `plugins/cache/` or any installed plugin cache path—edi
 
 Record the encoded constraint as a row in the repository's correction ledger and close with its ledger check, both as the [learning playbook](../patpat-loop/playbooks/learning.md#correction-ledger) defines them. Run proofs only for rows written in this task; other rows' proofs are repository commands that need the user's approval. When the check exits 3, the repository has no ledger: report the constraint as enforced but not recorded, and do not create an instruction file unasked.
 
-Do not mine unrelated conversations or store sensitive task data. Do not modify shared or user-global rules without explicit authority. Verify that the chosen mechanism detects or prevents the original failure, then graduate the resolved friction category (`python3 <loaded-skill-directory>/scripts/friction_inbox.py --root <workspace-root> --graduate <category>`) so stale inbox items do not replay on future runs, and report what remains unprotected.
+Do not mine unrelated conversations or store sensitive task data. Do not modify shared or user-global rules without explicit authority. When verifying doc/rule-only edits (such as `AGENTS.md` size limits or ledger rows), run fast targeted checks (`wc -c`, focused invariant tests, `verify_corrections.py`) before kicking off heavy full-app builds. Verify that the chosen mechanism detects or prevents the original failure, then graduate the resolved friction category (`python3 <loaded-skill-directory>/scripts/friction_inbox.py --root <workspace-root> --graduate <category>`) so stale inbox items do not replay on future runs, and report what remains unprotected.
 
 ## Proof closure
 

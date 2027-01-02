@@ -396,6 +396,15 @@ def _has_open_ui_gate(ui_files: list[str]) -> bool:
     )
 
 
+def _is_cosmetic_delta(files: list[str]) -> bool:
+    """True when 1..2 non-sensitive pure style files were edited after a passing review."""
+    return 1 <= len(files) <= 2 and all(
+        Path(f.replace("\\", "/")).suffix.lower() in STYLE_UI_EXTENSIONS
+        and not SENSITIVE_PATH.search(f.replace("\\", "/"))
+        for f in files
+    )
+
+
 def _norm_lower(path_str: str) -> str:
     return path_str.replace("\\", "/").lower()
 
@@ -426,17 +435,34 @@ def analyze_transcript_turn(
 
     if last_user_idx > 0:
         prior_review_ok = False
+        prior_review_passed = False
+        prior_review_idx = -1
+        prior_edit_last_idx: dict[str, int] = {}
         prior_browser_ok = False
+
+        def _prior_review_cleared() -> bool:
+            if prior_review_ok:
+                return True
+            if prior_review_passed and prior_review_idx >= 0 and not unclosed_review_failed and not unclosed_review_rejected:
+                post_edits = [
+                    f for f in unclosed_behavioral_files if prior_edit_last_idx.get(f, -1) >= prior_review_idx
+                ]
+                return _is_cosmetic_delta(post_edits)
+            return False
+
         for idx, rec in enumerate(records[:last_user_idx]):
             utext = _extract_user_text(rec)
             if utext is not None:
-                # Flush already-passed gates and sub-threshold scratch lists at turn boundaries.
-                if prior_review_ok:
+                # Flush already-passed gates (including cosmetic-delta clears) and sub-threshold scratch lists.
+                if _prior_review_cleared():
                     unclosed_sensitive_files.clear()
                     unclosed_behavioral_files.clear()
+                    prior_edit_last_idx.clear()
                     unclosed_review_failed = False
                     unclosed_review_rejected = False
                     prior_review_ok = False
+                    prior_review_passed = False
+                    prior_review_idx = -1
                 if prior_browser_ok:
                     unclosed_ui_files.clear()
                     prior_browser_ok = False
@@ -447,6 +473,7 @@ def analyze_transcript_turn(
                     and not unclosed_review_rejected
                 ):
                     unclosed_behavioral_files.clear()
+                    prior_edit_last_idx.clear()
                 if not _has_open_ui_gate(unclosed_ui_files):
                     unclosed_ui_files.clear()
                 turn_patpat_active = bool(PATPAT_TRIGGER.search(utext))
@@ -480,6 +507,7 @@ def analyze_transcript_turn(
                         if suf not in DOC_EXTENSIONS:
                             if p not in unclosed_behavioral_files:
                                 unclosed_behavioral_files.append(p)
+                            prior_edit_last_idx[p] = idx
                             prior_review_ok = False
                             unclosed_review_failed = False
                         if suf in UI_EXTENSIONS:
@@ -500,18 +528,26 @@ def analyze_transcript_turn(
                         if outcome == "error":
                             unclosed_review_failed = True
                             prior_review_ok = False
+                            prior_review_passed = False
+                            prior_review_idx = -1
                         elif outcome == "changes_requested":
                             unclosed_review_rejected = True
                             prior_review_ok = False
+                            prior_review_passed = False
+                            prior_review_idx = -1
                         else:
-                            prior_review_ok = True
+                            # Same-record edit + review can race and is not clean.
+                            concurrent_edit = any(pos >= idx for pos in prior_edit_last_idx.values())
+                            prior_review_ok = not concurrent_edit
+                            prior_review_passed = True
+                            prior_review_idx = idx
                             unclosed_review_failed = False
                             unclosed_review_rejected = False
                     elif role == "browser":
                         prior_browser_ok = True
                 elif any(bt in name for bt in BROWSER_TOOLS):
                     prior_browser_ok = True
-        if prior_review_ok:
+        if _prior_review_cleared():
             unclosed_sensitive_files.clear()
             unclosed_behavioral_files.clear()
             unclosed_review_failed = False
@@ -787,9 +823,17 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
     )
     if needs_review and not review_current and not has_unverified_disclosure:
         post_review_edits = (
-            [f for f in behavioral_edits if edit_last_pos.get(f, -1) > facts["last_review_pos"]]
+            [f for f in behavioral_edits if edit_last_pos.get(f, -1) >= facts["last_review_pos"]]
             if facts["last_review_pos"] >= 0 and not facts["review_failed"]
             else []
+        )
+        # Smart cosmetic delta tolerance: after a passing review in this turn, <=2 pure CSS/style
+        # follow-up tweaks (no concurrent edit, logic, tsx, or sensitive files) do not force full re-review.
+        cosmetic_post_review_only = (
+            facts["last_review_pos"] >= 0
+            and not facts["review_failed"]
+            and not review_rejected
+            and _is_cosmetic_delta(post_review_edits)
         )
         display_files = post_review_edits or all_sensitive or all_behavioral
         targets = _format_targets(display_files)
@@ -806,7 +850,7 @@ def evaluate_stop_gate(payload: dict[str, Any]) -> tuple[str, str | None]:
                 violations.append(
                     f"Unresolved review findings ({targets}): patpat-reviewer requested changes; fix findings and re-run cold-context patpat-reviewer before finalizing."
                 )
-        elif (all_sensitive or len(all_behavioral) >= MULTI_FILE_REVIEW_THRESHOLD) and (
+        elif not cosmetic_post_review_only and (all_sensitive or len(all_behavioral) >= MULTI_FILE_REVIEW_THRESHOLD) and (
             edited or facts["had_shell_activity"] or claims_verified
         ):
             violations.append(
@@ -1328,6 +1372,74 @@ def self_test() -> int:
         dec_bhf_ok, r_bhf_ok = evaluate_stop_gate({"transcriptPath": str(t_bhf_ok), "lastUserInput": "/patpat polish UI", "finalModelOutput": "Done"})
         if dec_bhf_ok != "allow":
             raise AssertionError(f"host-verified BROWSER_HOST_FACTS subagent reuse must clear UI gate, got {dec_bhf_ok!r} {r_bhf_ok!r}")
+
+        # 26. Smart cosmetic delta tolerance: <=2 pure CSS tweaks after a passing review do not force re-review,
+        # while a post-PASS logic (.ts) edit still requires re-review.
+        t_cosmetic = write_t("cosmetic_delta.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat refactor</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(tmp / "f1.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f2.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f3.ts")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "f4.ts")}},
+            ]},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}}]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=rev content=Verdict: pass"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(css_file)}}]},
+        ])
+        dec_cos, r_cos = evaluate_stop_gate({"transcriptPath": str(t_cosmetic), "lastUserInput": "/patpat refactor", "finalModelOutput": "Done"})
+        if dec_cos != "allow":
+            raise AssertionError(f"1 pure CSS tweak after passing review must allow without re-review, got {dec_cos!r} {r_cos!r}")
+
+        t_post_logic = write_t("post_pass_logic.jsonl", json.loads("[" + ",".join(t_cosmetic.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(tmp / "f1.ts")}}]},
+        ])
+        dec_log, r_log = evaluate_stop_gate({"transcriptPath": str(t_post_logic), "lastUserInput": "/patpat refactor", "finalModelOutput": "Done"})
+        if dec_log != "continue" or "Unreviewed high-risk/multi-file edits" not in (r_log or "") or "f1.ts" not in (r_log or ""):
+            raise AssertionError(f"post-PASS logic edit must still require re-review, got {dec_log!r} {r_log!r}")
+
+        # 27. Concurrent same-record sensitive edit + patpat-reviewer followed by a .css tweak MUST still block.
+        t_concurrent = write_t("concurrent_edit_review.jsonl", [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>/patpat fix mig</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(mig)}},
+                {"name": "invoke_subagent", "args": {"TypeName": "patpat-reviewer"}},
+            ]},
+            {"type": "SYSTEM_MESSAGE", "content": "[Message] sender=rev content=Verdict: pass"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "edit_file", "args": {"Path": str(css_file)}}]},
+        ])
+        dec_conc, r_conc = evaluate_stop_gate({"transcriptPath": str(t_concurrent), "lastUserInput": "/patpat fix mig", "finalModelOutput": "Done"})
+        if dec_conc != "continue" or "v19_schema.sql" not in (r_conc or ""):
+            raise AssertionError(f"concurrent edit+review plus trailing CSS must still block on v19_schema.sql, got {dec_conc!r} {r_conc!r}")
+
+        # 28. Cross-turn parity for cosmetic delta: Turn-1 PASS + 1 CSS tweak must NOT resurrect on Turn 2;
+        # Turn-1 PASS + 3 CSS tweaks must block on BOTH Turn 1 and Turn 2.
+        t_cosmetic_t2 = write_t("cosmetic_delta_t2.jsonl", json.loads("[" + ",".join(t_cosmetic.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>run tests</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm test"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec_ct2, r_ct2 = evaluate_stop_gate({"transcriptPath": str(t_cosmetic_t2), "lastUserInput": "run tests", "finalModelOutput": "Verified"})
+        if dec_ct2 != "allow":
+            raise AssertionError(f"Turn-1 cosmetic delta must not resurrect on Turn 2, got {dec_ct2!r} {r_ct2!r}")
+
+        t_css3 = write_t("cosmetic_3css.jsonl", json.loads("[" + ",".join(t_cosmetic.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "edit_file", "args": {"Path": str(tmp / "c2.css")}},
+                {"name": "edit_file", "args": {"Path": str(tmp / "c3.css")}},
+            ]},
+        ])
+        dec_3t1, r_3t1 = evaluate_stop_gate({"transcriptPath": str(t_css3), "lastUserInput": "/patpat refactor", "finalModelOutput": "Done"})
+        if dec_3t1 != "continue" or "Unreviewed high-risk/multi-file edits" not in (r_3t1 or ""):
+            raise AssertionError(f"3 post-PASS CSS edits must block on Turn 1, got {dec_3t1!r} {r_3t1!r}")
+        t_css3_t2 = write_t("cosmetic_3css_t2.jsonl", json.loads("[" + ",".join(t_css3.read_text(encoding="utf-8").splitlines()) + "]") + [
+            {"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "<USER_REQUEST>run tests</USER_REQUEST>"},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [{"name": "run_command", "args": {"CommandLine": "npm test"}}]},
+            {"type": "GENERIC", "exit_code": 0, "content": "ok"},
+        ])
+        dec_3t2, r_3t2 = evaluate_stop_gate({"transcriptPath": str(t_css3_t2), "lastUserInput": "run tests", "finalModelOutput": "Done"})
+        if dec_3t2 != "continue" or "Unreviewed high-risk/multi-file edits" not in (r_3t2 or ""):
+            raise AssertionError(f"3 post-PASS CSS edits must also block on Turn 2, got {dec_3t2!r} {r_3t2!r}")
 
     print("patpat_stop_gate self-test: ok")
     return 0
